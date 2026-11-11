@@ -1,5 +1,11 @@
 # Plan: context-aware detection of ambiguous names
 
+> **Note.** This plan is the starting point of the shared false-positive
+> detector described in `ROADMAP.md`. There, its scope widens from
+> ambiguous dictionary words to candidates from every generator (n-gram,
+> index, case and authorship), with calibrated odds and a two-stage
+> pipeline. Design choices here should keep that wider use in mind.
+
 ## Problem
 
 Many generic names, and some binomials, are also ordinary words or phrases:
@@ -56,9 +62,10 @@ How the false positives get through:
 
 ## Approach
 
-Add context features to the Bayes classifier, used only for ambiguous
-candidates, and train them on labeled examples of ambiguous words used in
-both senses.
+Add context features for ambiguous candidates, and train a classifier on
+labeled examples of ambiguous words used in both senses. Bayes is the
+starting point; step 3 compares it with other classifiers on the same
+data.
 
 ### Context signals
 
@@ -111,6 +118,12 @@ total candidate count.
 
 ### 1. Build a labeled data set
 
+`PLAN_FP_CORPUS.md` describes this step in detail: a BHL corpus of
+ambiguous names labeled by use, a gold set of about 6,000 hand-checked
+snippets split into gold-dev and a sealed gold-test, and the labeling
+protocol. The outline below is the original
+sketch.
+
 - Run gnfinder over a mixed corpus, keeping ambiguous candidates and their
   context:
 
@@ -126,7 +139,8 @@ total candidate count.
 - Write a small script that turns the output into a TSV with a column for a
   yes/no "used as a name" label.
 - Label automatically where it is safe, then check by hand.
-- Set aside a held-out test set of a few hundred hand-labeled occurrences.
+- Set aside a held-out gold set of hand-checked occurrences (about 6,000,
+  split into gold-dev and gold-test, see `PLAN_FP_CORPUS.md`).
 - Measure the current precision and recall on it before changing anything.
 
 ### 2. Move context extraction out of `output`
@@ -145,12 +159,148 @@ total candidate count.
   separate for each language (`eng`, `deu`, …).
 - Train the model for ambiguous candidates.
 
+#### Choosing the classifier
+
+Naive Bayes is the baseline, not a fixed choice. The classifier runs only
+on ambiguous candidates, a small share of all tokens, so its cost counts
+per candidate, not per token. That leaves room for heavier models.
+
+Candidates, from cheapest to heaviest:
+
+1. **Naive Bayes** (current). Tiny, training code exists. Context
+   features are correlated (sentence start and a following capitalized
+   word often come together), and Bayes counts each one, which makes the
+   odds overconfident.
+2. **Logistic regression** on the same features. Same speed, a dot
+   product in pure Go. Handles correlated features and gives log-odds
+   directly, which fits `oddsLog10`. The obvious next step.
+3. **Hashed n-gram linear model** (fastText-style). Linear, microseconds
+   per candidate. Learns from raw nearby words and character n-grams
+   without hand-made word classes. Mask the candidate itself in training,
+   so the model learns context and not the genus.
+4. **Small boosted trees** (LightGBM or XGBoost, trained in Python,
+   evaluated in Go). Capture interactions such as "sentence start and a
+   run of Latin adjectives after", which linear models miss.
+5. **Tiny transformer** (4–15M parameters, possibly fine-tuned on BHL),
+   run through ONNX. Likely the most accurate on context. Milliseconds
+   per candidate on CPU, needs cgo or ONNX Runtime, adds megabytes to the
+   binary. At minimum an upper bound that shows how much the cheaper
+   models leave behind. Possibly an optional precise mode.
+
+Rules complement any model: the author slot after a name, runs of Latin
+descriptive terms (`Folia alterna, approximata, ovata`), article plus
+noun phrase (`La femelle`). They are cheap and exact where they apply, and
+enter the model as features rather than as a separate path.
+
+An LLM labels data (see `PLAN_FP_CORPUS.md`) and can act as a teacher:
+it labels a large corpus, and a small model learns from it.
+
+Comparison:
+
+- Train every candidate model on the same corpus; data is
+  classifier-agnostic (see "Classifier-agnostic data" in
+  `PLAN_FP_CORPUS.md`).
+- Report precision and recall on gold-dev, separately for the balanced
+  core and for the hard cases, and time per candidate. Use paired tests
+  (McNemar) when comparing two models.
+- Choose the cheapest model that comes close to the transformer upper
+  bound.
+- Calibrate the chosen model on the natural sample of gold-dev
+  (Platt or isotonic scaling), and report it as `oddsLog10`, so the rest
+  of gnfinder does not change.
+
 ### 4. Evaluate
 
-- Compare against the current behaviour on the held-out test set.
+- Compare against the current behaviour on the sealed gold-test, once
+  the model and its settings are fixed on gold-dev.
 - Keep the change only if both precision and recall improve. False negatives
   must not grow.
 - Add regression tests with the examples from this document.
+
+### 5. Lift the hard constraint on ambiguous genera
+
+Once the detector works, the hard rules for ambiguous genera and
+uninomials can become scored decisions.
+
+#### What the constraint blocks today
+
+- **Genus alone** (`Iris`): `heuristic.exploreNameCandidate` marks it
+  `PossibleUninomial`, and `output.FilterNames` drops it unless the
+  document has a binomial with the same genus.
+- **Genus with an epithet**: accepted if the pair is in `InAmbigGenusSp`,
+  `PossibleBinomial` if the epithet is in `InSpecies`, rejected if the
+  epithet is only ambiguous.
+
+A genus that appears only alone (a heading, "the genus Iris"), or only
+with an unlisted epithet, never reaches gnabbr as a hint. Abbreviated
+names of that genus (`I. germanica`) then cannot be expanded.
+
+The "Abbreviation rule" under "Smaller, separate fixes" covers part of
+this before the detector exists: a lone genus confirmed by a known
+abbreviated pair is kept. This step covers the rest.
+
+#### Cost
+
+Measured on 3,000 random BHL pages (1.07M words):
+
+| Tokens                            | Count   | Share of capitalized |
+|-----------------------------------|--------:|---------------------:|
+| capitalized words                 | 182,133 |                 100% |
+| ambiguous genera and uninomials   |  19,580 |                10.8% |
+
+That is 6.5 ambiguous words per page, 1.8% of all words.
+
+- Bayes already runs on every capitalized word not in `NotInUninomial`
+  (`nlp.TagTokens`). A context model as cheap as Bayes adds about 11% to
+  that stage; a model ten times heavier about doubles it. Tokenization,
+  dictionary lookups and verification do not change.
+- A transformer is too slow for every ambiguous word, but fits as a
+  second stage for the uncertain ones only: a fraction of a percent of
+  all words.
+- No single word dominates. The most frequent (`Per`, `May`, `All`,
+  `Die`, `La`, `State`, `Pink`, `Golden`) are spread out; the top three
+  give 6.4% of hits. A French text full of `La` costs the same per
+  occurrence as any other text.
+- Verification works on unique strings, so repeated words add little.
+
+Speed is not the obstacle. Precision is.
+
+#### Risks
+
+- **Flood of false genera.** At 6.5 ambiguous words per page, a detector
+  with 95% specificity lets through about one false genus every three
+  pages. The acceptable rate is set from the natural sample of the gold
+  set, not in advance.
+- **Wrong hints for gnabbr.** A surviving `Paris` or `Pink` can lead to a
+  wrong expansion of `P. alba`. Expansions must verify as exact or fuzzy
+  (`isConfirmed` in `verify.go`), which limits but does not remove the
+  risk.
+
+#### Two thresholds
+
+Separate what gnfinder reasons with from what it reports:
+
+- **Hint threshold (low).** Ambiguous genera that are reasonably likely
+  names go to gnabbr as hints, with their odds, so gnabbr can weigh them.
+  They do not appear in the output on their own.
+- **Output threshold (high, calibrated).** Only confident candidates are
+  reported as names.
+- **`FilterNames` rule becomes a feature.** "The document has a binomial
+  with this genus" stays a strong signal for the detector, but it is no
+  longer the only way through.
+
+#### Steps to lift the constraint
+
+1. Pass odds of ambiguous candidates through to output construction,
+   instead of dropping them in the heuristic step.
+2. Replace the `FilterNames` filter with a detector feature.
+3. Add odds to the hints gnabbr receives; extend gnabbr to weigh hints
+   by odds.
+4. Choose the output threshold on the natural sample of gold-dev, and the
+   hint threshold on the abbreviation evaluation (see
+   `PLAN_FP_CORPUS.md`).
+5. Evaluate on gold-test: false genera per page, recall of lone genera,
+   and abbreviation expansions gained and lost.
 
 ## Discovering ambiguous words
 
@@ -511,6 +661,8 @@ These can be done independently of the classifier work:
 - Close the `FilterNames` leak: keep a lone ambiguous genus only when the
   document has a confirmed `Binomial` with that genus, not just a
   `PossibleBinomial`.
+- Keep a lone ambiguous genus confirmed by an abbreviation (see
+  "Abbreviation rule" below).
 - Optional: a short curated list of non-nomenclatural phrases
   (`Habeas corpus`, `Corpus Christi`, `Opus Dei`, `Ave Maria`,
   `Agnus Dei`, `Magna Carta`, `Vox populi`) in `pkg/io/dict/data/not-in/`.
@@ -518,6 +670,62 @@ These can be done independently of the classifier work:
   It is still useful where the genus is not ambiguous.
 - Optional: run verification automatically for ambiguous binomials. It is
   accurate but needs a network connection, so it stays opt-in.
+
+### Abbreviation rule
+
+An early fix for lone ambiguous genera that abbreviations need as hints
+(see step 5). It needs no detector and no training.
+
+**Rule.** Output a lone ambiguous genus G if the document has:
+
+1. a confirmed binomial with G (the current rule, with the leak above
+   closed), or
+2. an abbreviated name `X. epithet`, where X is the first letter of G and
+   `G epithet` is in `InAmbigGenusSp`.
+
+**Measured** on 6,000 random BHL pages, 39,919 occurrences of ambiguous
+words, document = page:
+
+| Words                                  | Initial only | Pair confirmed |
+|----------------------------------------|-------------:|---------------:|
+| all ambiguous words                    |         2.9% |           0.6% |
+| never names (`Per`, `La`, `State`, …)  |         2.0% |           0.0% |
+| mostly names (`Iris`, `Rosa`, …)       |         6.0% |           3.7% |
+
+- **Initial only fails.** Words that are never names pass only 3× less
+  often than real genera: `California`, `America`, `Die`, `State`, `Per`,
+  `La`. Any taxonomic page has abbreviations, and initials collide.
+- **Pair confirmed is clean.** No never-name word passed. Everything that
+  passed is a real genus: `Xylocopa`, `Aedes`, `Phlox`, `Culex`, `Acacia`,
+  `Rosa`, `Bacillus`, `Ranunculus`. `Paris` with `P. alba` fails, since
+  `Paris alba` is not a known pair.
+
+**Benefits.**
+
+- Small change: `FilterNames` receives, besides genera from binomials,
+  genera confirmed by abbreviations. Abbreviated tokens are already
+  marked (`Features.Abbr`); the check is one dictionary lookup per
+  abbreviation and candidate genus.
+- A confirmed pair also gives the expansion (`I. germanica` →
+  `Iris germanica`) without a network call. gnabbr can use it as a
+  strong hint.
+- Later, the same check is a strong feature for the detector.
+
+**Limits.**
+
+- Recall is modest: 3.7% of lone occurrences of mostly-name genera, on
+  top of those the binomial rule keeps. Abbreviations with epithets
+  missing from `InAmbigGenusSp` (rare or new species) still depend on
+  gnabbr's verification, and later on the detector.
+- Scope is the whole document. A narrower window would cut recall, and
+  precision does not need it.
+
+**Tests.**
+
+- `Iris` alone in a heading, `I. germanica` later in the text: `Iris`
+  is kept.
+- `Paris` and `P. alba` in one text: `Paris` is dropped.
+- `La cucaracha` and `La Paz`: `La` is dropped (leak closed).
 
 ## Open questions
 

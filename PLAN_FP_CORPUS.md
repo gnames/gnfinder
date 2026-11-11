@@ -1,0 +1,757 @@
+# Plan: a corpus of ambiguous names used as ordinary words
+
+This plan builds the labeled data set needed by step 1 of `PLAN.md`
+(context-aware detection of ambiguous names) and by the shared
+false-positive detector in `ROADMAP.md`. It mines the Biodiversity
+Heritage Library (BHL) for occurrences of ambiguous genera and ambiguous
+uninomials, and labels each occurrence by the sense in which it is used.
+
+## Goal
+
+A large corpus of text snippets where ambiguous names occur as false
+positives, balanced by snippets where the same words are real names. The
+context of a false positive must give a clue that it is not a name. The
+corpus trains and evaluates a model that reads this context.
+
+## Principle: label the use, not the string
+
+The label answers the question "is this span used as a scientific name
+here?". It does not answer "is this string a valid name?".
+
+The difference matters for OCR errors. A real name garbled by OCR into an
+ambiguous word stands in a nomenclatural context: an author and year
+follow, other names are nearby, the epithet is real. If such a span were
+labeled a false positive, the model would learn that name-like context
+signals a false positive. Examples found in the data:
+
+| Candidate              | Actual text          | Error                 |
+|------------------------|----------------------|-----------------------|
+| `Dana temporaria`      | `Rana temporaria`    | R → D                 |
+| `Ibis spuria`          | `Iris spuria`        | r → b                 |
+| `Testa cyaniventer`    | `Tesia cyaniventer`  | i → t                 |
+| `Mus tela`             | `Mustela`            | word split at a break |
+
+### Labels
+
+- `NAME`: used as a name and spelled correctly.
+- `NAME_OCR`: used as a name, but misspelled or split by OCR. A positive
+  for the context model. Never part of the false-positive set. Also
+  training data for `PLAN_NGRAM.md`, with the correction known.
+- `NOT_NAME`: used as an ordinary word, a place, a person, an author, an
+  abbreviation. Only this class forms the false-positive corpus.
+- `UNSURE`: evidence conflicts. Left out of training, sent to manual or
+  LLM review if the class is needed.
+
+### No circular labels
+
+Automatic labels must come from evidence other than the local word window
+that the model learns from: frequency, verification, the epithet, the
+rest of the item. Otherwise the corpus keeps only the cases the model
+already gets right, and the evaluation measures the labeling rule.
+
+Where a label can only come from local context (authors, see below), the
+rule is documented in the `label_source` field, and the gold set is
+labeled by hand only.
+
+## Data sources
+
+### Ambiguous words
+
+Produced by `gndict` in `~/.cache/gndict/dict/in-ambig/`:
+
+- `genera.csv`: 7,397 ambiguous genera. Seeded by
+  `gndict/internal/ent/data/static/genera-grey.txt` (2,515), plus every
+  genus that is a common word or shorter than 4 letters.
+- `uninomials.csv`: 1,383 ambiguous uninomials.
+- `genera_species.csv`: 674,046 known pairs with an ambiguous genus.
+
+### Occurrences
+
+`~/code/tmp/names-2025-03-15.sqlite` (BHLnames dump, 30 GB):
+
+- `names`: 23.5M names with verification (`match_type`,
+  `matched_canonical`, `data_sources_number`, `curation`,
+  `classification`) and `odds_log10`.
+- `occurrences`: 282M occurrences with `item_id`, `page_id`, `verbatim`,
+  `start`, `end`, `annotation`. Indexed by `name_id` and
+  `(item_id, page_id)`.
+
+Counts for the ambiguous genera:
+
+| Occurrence type                             | Occurrences |
+|---------------------------------------------|------------:|
+| genus alone                                 |       30.6M |
+| binomial, verified (`Exact`, `Fuzzy`)       |       11.2M |
+| binomial, unverified (`PartialExact`, ...)  |       3.76M |
+
+Ambiguous uninomials have 5.7M occurrences, spread over 458 of the 1,383
+words.
+
+The database only has candidates that gnfinder found at the time of the
+dump. Names it missed are absent. See "Coverage gap" below.
+
+### Text
+
+BHL OCR export in `~/code/tmp/bhlocr/bhl/`. One file per page:
+
+```text
+bhl/<item[:3]>/<item>/<item>-<page>-<seq>.txt
+```
+
+`item` is the zero-padded 6-digit item ID, `page` the zero-padded 8-digit
+page ID.
+
+`start` and `end` are character offsets into the page text with every
+`\n` replaced by `\r\n`. With that replacement, `text[start:end]` equals
+`verbatim`. This was checked on several pages.
+
+```python
+t = open(path, encoding="utf-8").read().replace("\n", "\r\n")
+assert t[start:end] == verbatim
+```
+
+## Candidate groups
+
+### A. Binomials with an ambiguous genus, not verified
+
+The richest source, and these are false positives that gnfinder produces
+today, often with high odds:
+
+| Name                 | Occurrences | `odds_log10` |
+|----------------------|------------:|-------------:|
+| `La femelle`         |      47,753 |          0.3 |
+| `Folia alterna`      |      26,916 |          5.7 |
+| `Folia opposita`     |      19,472 |          6.9 |
+| `America boreali`    |       8,026 |          3.2 |
+| `Calyx campanulatus` |       4,988 |          6.8 |
+
+Kinds: Latin descriptive terms (`Folia`, `Calyx`, `Corolla`, `Testa`,
+`Stylus`, `Thorax`), articles of Romance and Germanic languages (`La`,
+`Les`, `Die`), places (`America`, `California`, `Paris`), and others.
+
+A rare unverified pair can be a real name missing from the databases
+(`Helix ascendens`, 52 occurrences). Rarity alone is not evidence.
+
+### B. Binomials with an ambiguous genus, fuzzy-matched to another genus
+
+These contain both senses and must be split:
+
+- Word sense that looks like a name by chance: `Folia glabra` →
+  `Holia glabra`, `Folia minora` → `Polia minor`, `America orientalis` →
+  `Aserica orientalis`. Checked in the text: plant descriptions and
+  geographic ranges.
+- OCR errors of real names: `Dana temporaria` → `Rana temporaria`,
+  `Ibis pumila` → `Iris pumila`, `Testa cyaniventer` →
+  `Tesia cyaniventer`.
+
+### C. Ambiguous genus alone
+
+30.6M occurrences, with very different ratios per genus. `La`, `Les`,
+`Die`, `Folia`, `Thorax` are nearly always words. `Iris`, `Rosa`, `Helix`,
+`Primula`, `Acacia` are mostly names in BHL, because of the horticultural
+and malacological literature. A label cannot come from the genus alone.
+
+### D. Ambiguous uninomials
+
+They fall into groups, each with its own way to detect the false sense:
+
+- authors: `Stal`, `Loew`, `Zett`, `Reitter`, `Motsch`, `Hiibner`,
+  `Selys`, `Meigen`, `Meyrick`;
+- places: `Transvaal`, `Tenasserim`, `Bahama`, `Yorks`;
+- common words: `Insects`, `Larvae`, `Insekten`, `Hunde`, `Addenda`,
+  `Semper`;
+- abbreviations: `Misc`, `Chim`, `Anth`, `Grun`;
+- geology and expeditions: `Triassic`, `Challenger`;
+- personal names: `Marie`, `Raymond`, `Magnus`.
+
+Most of these are rarely, if ever, used as names in BHL. They exist as
+uninomials because of noisy records in some data sources. Author names
+also appear in the ambiguous genera list (`Meigen`, `Meyrick`) and get
+the same treatment.
+
+## Labeling signals
+
+Signals that do not use the local word window:
+
+1. **Frequency of the string.** OCR errors are rare and scattered (1–13
+   occurrences). Word senses repeat thousands of times.
+2. **The epithet.** In `orientalis`, `glabra`, `alterna`, `femelle` the
+   epithet is a common word or a Latin descriptive term. In `temporaria`
+   and `cyaniventer` it is not. Check the epithet against
+   `common-eu-words.txt` and a list of Latin descriptive terms built from
+   the group A pairs.
+3. **Strength of the verified match.** `data_sources_number`, `curation`.
+   `Rana temporaria` has 32 sources, `Holia glabra` 7, `Ildica nana` 10.
+   `Exact` alone is not enough: `La spatule` and `La systematique` are
+   junk records.
+4. **Same item.** The correctly spelled genus elsewhere in the item, or
+   NAME_OCR pairs for the same genus in the item.
+5. **Word priors in BHL.** Two priors per ambiguous word, because lone
+   use and binomial use differ: lone `Paris` is the city, while its
+   binomials (`Paris quadrifolia`) are real. Computed in step 2 from train
+   and dev items only, so gold does not leak into priors that may become
+   detector features. See "Word priors" below.
+6. **Page profile.** The `classification` of verified names on the page
+   or item, compared with the classification of the candidate or its
+   fuzzy correction. Closest to context, so used only as a tiebreaker,
+   never as the sole evidence.
+
+### Word priors
+
+Names of an ambiguous word W in the BHLnames dump fall into classes:
+
+- `uni`: W alone;
+- `strong`: Exact or Fuzzy match with genus W and at least 3 data
+  sources;
+- `weak`: the same with fewer sources (junk records such as
+  `La systematique`);
+- `other_genus`: match to another genus (group B);
+- `unverified`: `PartialExact`, `PartialFuzzy`, `NoMatch`.
+
+Curation is not used: nearly all records are "Curated".
+
+From occurrences in train and dev items:
+
+- `uni_support`: share of lone occurrences on pages with a `strong`
+  binomial of W;
+- `bi_share`: `strong` / (`strong` + `other_genus` + `unverified`).
+
+Prior classes, from the bimodal distribution of `uni_support` (2,891
+words below 0.005, 1,433 at 0.15 or above):
+
+| Prior     | Measure       | `word`  | `mixed`   | `name` |
+|-----------|---------------|---------|-----------|--------|
+| lone use  | `uni_support` | < 0.02  | 0.02–0.15 | ≥ 0.15 |
+| binomials | `bi_share`    | < 0.1   | 0.1–0.8   | ≥ 0.8  |
+
+A prior is `rare` with fewer than 20 occurrences of its kind. Real genera
+reach well below 1 for lone use (`Helix` 0.41, `Iris` 0.23), because
+they often appear alone on pages whose binomials are abbreviated or on
+another page.
+
+Results for the 8,780 ambiguous words:
+
+| Lone use | Binomials | Words | Lone occurrences |
+|----------|-----------|------:|-----------------:|
+| word     | word      | 2,107 |            15.9M |
+| name     | name      | 1,298 |             7.2M |
+| rare     | rare      | 1,916 |               5k |
+| word     | mixed     |   800 |             2.9M |
+| word     | rare      |   933 |             1.0M |
+| mixed    | mixed     |   287 |             416k |
+| mixed    | name      |    93 |             972k |
+| other    |           | 1,346 |             0.8M |
+
+Examples: `La`, `Folia`, `Dana`, `Insects`, `Stal` are word/word;
+`Helix`, `Iris` name/name; `Paris` word/name; `Mus`, `Ibis`, `Medusa`,
+`Asparagus` mixed/name; `Aparine`, `Argentina` mixed/mixed.
+
+The mixed band of lone use (about 500 words, 1.5M occurrences) holds
+genera that are also places, people or myths (`Medusa`, `Bahia`,
+`Argentina`), and capitalized epithets that are also genera
+(`Galium Aparine`, see `PLAN_CASE.md`).
+
+Statistics are in the `word_stats` table of the working database. The
+thresholds are recorded in the code with these measurements, and the
+rule audit checks them.
+
+## Labeling rules
+
+### Group A
+
+- `NOT_NAME`: frequency ≥ 20 (to tune), epithet is a common word or
+  descriptive term, no correctly spelled genus with this epithet in the
+  item.
+- `NAME`: `Exact` match with enough data sources or curated, for the same
+  genera. These balance the corpus.
+- Rare pairs with a non-word epithet: `UNSURE`.
+
+### Group B
+
+- `NAME_OCR`: rare, the corrected name is strong (signal 3), the epithet
+  is not a common word, and signal 4 or 6 supports the correction.
+- `NOT_NAME`: frequent, common-word epithet, the corrected genus is absent
+  from the item.
+- Otherwise `UNSURE`.
+
+### Group C
+
+- Start from the lone-use prior (signal 5). Genera with lone-use prior
+  `word` (`La`, `Les`, `Die`, about 20M occurrences) are labeled
+  `NOT_NAME`, those with `name` (`Helix`, `Iris`, about 7.4M) `NAME`, by
+  `label_source = genus_prior`, then sampled for a hand check.
+- Capitalized epithets that are also genera: a lone occurrence that starts
+  right after the end of a genus occurrence on the same page, where
+  `Genus epithet` (lowercased) verifies, is part of a name
+  (`Galium Aparine`). Label it `NAME`, with `label_source = cap_epithet`,
+  whatever the prior. It is found by offsets, like author slots. These
+  snippets also serve `PLAN_CASE.md`.
+- For genera with lone-use prior `mixed`, label occurrences by page:
+  - `NAME`: the same genus appears on the page in a verified binomial, or
+    the occurrence is an abbreviated genus line in a list of species.
+  - `NOT_NAME`: the page has group A `NOT_NAME` pairs of this genus, or no
+    verified names at all and the item is not taxonomic (low share of
+    verified names per page).
+- If an item has `NAME_OCR` binomials for a genus, uninomial occurrences
+  of the misread form in that item are not labeled `NOT_NAME`. A lone
+  `Ibis` in an item full of `Iris` names is likely `Iris`.
+
+Group C has priority among the hard cases. Lone ambiguous genera are what
+the current hard constraint blocks (step 5 of `PLAN.md`), and their gold
+numbers decide whether the constraint can be lifted.
+
+The page rule "a verified binomial with this genus is on the page" is the
+same rule `output.FilterNames` applies today, and `PLAN.md` turns it into
+a detector feature. Labels from it alone would leave out lone genera on
+pages without such a binomial, which are the cases the change is meant to
+rescue. So:
+
+- `label_source = page` marks these labels, and training can weight or
+  limit them;
+- lone genera on pages without a binomial of the same genus form their
+  own stratum, labeled by LLM and hand only, in training and in gold.
+
+### Group D
+
+- Places, common words, abbreviations, geology, personal names: per-word
+  prior, the same lone-use prior as for genera (signal 5). For words that
+  are never names in BHL, all occurrences are `NOT_NAME`. Check the prior
+  on a sample of each word first; drop words that turn out to be real taxa
+  in some literature.
+- Authors: the occurrence starts right after the end of another name
+  occurrence on the same page (a gap of a few characters, possibly with an
+  opening bracket), or right after an author-bearing name parsed by
+  gnparser. The `occurrences` table gives this directly from offsets.
+  Label `NOT_NAME` with `label_source = author_slot`. This rule uses
+  local context, so it is not used for the gold set.
+- Author names away from a name (`Loew described`, `according to Stal`)
+  are also `NOT_NAME`, by the per-word prior.
+
+## Sampling
+
+- Cap snippets per word (200–500) so that `La`, `Insects` and `Folia` do
+  not dominate.
+- Spread snippets over items. Cap per item, so one book does not set the
+  style of a word.
+- Balance `NAME` and `NOT_NAME` per genus where both exist, so the model
+  learns context, not the genus.
+- Stratify by language and by period where BHL metadata allows. Latin
+  descriptions behave differently (see "Latin texts" in `PLAN.md`).
+- Keep the hard negatives: `Folia alterna` sits inside the description of
+  a real plant, on a page full of names. The clue is local: a sentence
+  break before it and a run of Latin adjectives after it. This is why the
+  model's window stays local, and the page or document profile is a
+  separate prior. Otherwise "botanical page" would read as "name
+  context".
+
+## Output
+
+One record per snippet, JSON Lines (Parquet for publishing, see
+"Preserving the data"):
+
+- `id`: stable snippet ID, `hash(item_id, page_id, start, end)` with
+  offsets in the page;
+- `title_id`, `item_id`, `page_id`: BHL identifiers;
+- `split`: `train`, `dev`, `gold-dev`, `gold-test`, from the title hash;
+- `license`: license of the BHL item;
+- `start`, `end`: offsets of the candidate in the snippet;
+- `verbatim`: candidate as in the text;
+- `candidate`: normalized candidate;
+- `group`: A, B, C, D;
+- `label`: `NAME`, `NAME_OCR`, `NOT_NAME`, `UNSURE`; gold also uses
+  `UNRESOLVABLE`;
+- `correction`: corrected name for `NAME_OCR`;
+- `label_source`: `freq_epithet`, `verified`, `fuzzy_ocr`, `genus_prior`,
+  `page`, `word_prior`, `author_slot`, `cap_epithet`, `llm`, `human`;
+- `match_group`: ID linking `NOT_NAME` snippets to their matched `NAME`
+  snippets (see "Matched sampling");
+- `lang`: detected language of the snippet;
+- `text`: window around the candidate (about ±500 characters).
+
+## Classifier-agnostic data
+
+The corpus, the evaluation sets and the labeling rules do not assume a
+classifier. Bayes, logistic regression, boosted trees and a small
+transformer (see step 3 of `PLAN.md`) are all trained and compared on the
+same data. To keep it so:
+
+- **Raw text, not features.** Snippets store text, candidate offsets and
+  the page ID. No word classes, token windows or other encodings. Each
+  model extracts its own features.
+- **Tokenization by gnfinder.** Training runs gnfinder's own tokenizer on
+  the raw text, in Go, so features in training match features in
+  detection for any model.
+- **Wide windows.** About ±500 characters, wider than any model is
+  expected to use. A model that needs 2 tokens cuts the window; extending
+  a narrow one later is not possible. The page ID allows pulling whole
+  pages for document-level features.
+- **Metadata in separate fields.** Language, year, item and group are
+  fields, never part of the text. Models choose whether to use them.
+- **All snippets, sampling at training time.** The corpus keeps every
+  labeled snippet with its `match_group`. Balance, caps and weights are
+  settings of a training run, not of the corpus.
+- **Calibration is shared.** Whatever the model, its output is
+  calibrated on the natural sample of the gold set and reported as
+  `oddsLog10`.
+
+Keep page IDs for every snippet, so whole pages can be pulled later for
+the document-level prior.
+
+## Corpus size
+
+- Training: about 50k `NOT_NAME` and 50k matched `NAME` snippets. The
+  context model has a few hundred features at most and stops improving
+  after tens of thousands of examples. Past that point, breadth (genera,
+  languages, periods, items) matters more than count. Extraction is
+  cheap, so a larger corpus is fine, but not a goal.
+- The training corpus is balanced, the real ratio of names to words is
+  not. Bayes takes its prior from the training balance, so odds are
+  recalibrated on the natural sample of the gold set.
+
+## Evaluation sets
+
+All sets are split by BHL title, so that no title is in more than one of
+training, dev, gold-dev and gold-test. The split is fixed by a hash (see
+"Preserving the data").
+
+- **Rule audit.** About 200 snippets per automatic labeling rule, checked
+  by hand during phase 1. Measures label noise and sets thresholds. May
+  go into training afterwards, never into gold.
+- **Dev set.** A held-out slice of the auto-labeled corpus, for tuning.
+- **Gold set.** Hand-checked, about 6,000 snippets, in two parts:
+  - **gold-dev, ~4,000:** model selection, classifier comparison
+    (step 3 of `PLAN.md`), thresholds and calibration. Used as often as
+    needed.
+  - **gold-test, ~2,000:** sealed. Opened once for the final decision,
+    and again only for a major change, so repeated comparisons do not
+    overfit it. Results on it are reported, never tuned on.
+
+### Gold set size
+
+95% confidence margins for precision or recall:
+
+| Snippets per class | Margin at 50% | Margin at 90% |
+|-------------------:|--------------:|--------------:|
+|                200 |           ±7% |           ±4% |
+|                600 |           ±4% |           ±2% |
+|              1,000 |           ±3% |           ±2% |
+|              2,000 |           ±2% |           ±1% |
+
+Doubling a stratum narrows its margin only by about 1.4×. For comparing
+two models on the same snippets, a paired test (McNemar) counts only the
+snippets where they disagree and is more sensitive than the margins
+suggest. So the extra snippets go where strata are small or where the
+gold set has to serve two purposes, not evenly:
+
+| Part           | Snippets | Purpose                           |
+|----------------|---------:|-----------------------------------|
+| Balanced core  |    2,400 | overall precision and recall      |
+| Hard cases     |    1,800 | effect of models where it shows   |
+| Natural sample |    1,200 | real-world precision, calibration |
+| Blind relabel  |      400 | label noise floor                 |
+| Spare          |      200 | weak languages or periods         |
+
+- **Balanced core, ~2,400:** 1,200 `NOT_NAME` and 1,200 `NAME` across
+  groups A–D, with at least 300 per major language (Latin, English,
+  French, German) so results can be reported per language.
+- **Hard cases, ~1,800:** about 600 each of group B, group C mixed
+  genera, and `NAME_OCR`. At 200 per stratum the margin would be about
+  ±7%, too wide to see the change a better model brings.
+- **Natural sample, ~1,200:** ambiguous candidates drawn at random as
+  they occur in BHL, not balanced. The only source of real-world
+  precision and of the ratio for recalibrating odds. With 500, a 20%
+  share of names would leave only 100 positives.
+- **Blind relabel, ~400:** gold snippets labeled again about a week later,
+  without seeing the first label or the LLM label. Self-agreement is the
+  noise floor: differences between models smaller than that are not
+  measurable.
+- **Spare, ~200:** added after the first results, where a language,
+  period or group turns out too thin.
+
+Every part is split about 2:1 between gold-dev and gold-test, by title.
+
+The balanced core is built in phase 1; the hard cases, the natural sample
+and the blind relabel in phase 2. The current gnfinder is measured on
+gold-dev before any change, and on gold-test once, as the baseline.
+
+### Gold labeling protocol
+
+Uncertain snippets are not dropped. They are mostly the hard cases, and a
+gold set without them overstates precision and recall. LLM labels are not
+accepted unchecked either: LLM confidence is poorly calibrated, and its
+confident errors fall on the same hard cases (`Ibis pumila` read as a
+bird, `Testa candida` read as Latin for "white shell").
+
+1. **LLM pre-labels every snippet** with a label and a short reason.
+2. **Uncertainty comes from agreement.** Two different models, or one
+   model with two prompts. A snippet is uncertain if they disagree or
+   either says `UNSURE`. Self-reported confidence is not used.
+3. **A person reviews every snippet, at two speeds:**
+   - models agree: quick confirm or correct (about 3 seconds);
+   - disagreement or `UNSURE`: full review.
+
+   For 6,000 snippets with about 15% uncertain, this is 9–10 hours of
+   labeling, plus slower full reviews of the hard cases: 2–3 days in
+   all. Sessions of at most 1.5–2 hours, since errors grow with fatigue;
+   the blind relabel shows if they did.
+4. **Anchoring check.** About 10% of snippets, mixed in with the rest,
+   are labeled blind, without the LLM label. Agreement between blind and
+   confirmed labels shows whether quick confirmations are real checks.
+5. **`UNRESOLVABLE` label** for snippets a person cannot decide: garbled
+   OCR, cut context. Excluded from precision and recall, reported as a
+   count. This is a judgment after looking, not a filter before it.
+
+If human time is short:
+
+- review all uncertain snippets fully;
+- spot-check a random sample of about 300 agreed snippets to estimate the
+  LLM error rate on them;
+- if that rate is under 1%, accept the agreed labels, publish the
+  measured noise with the gold set, and treat score differences smaller
+  than the noise as no difference.
+
+### Abbreviation evaluation
+
+Measures what lifting the constraint on ambiguous genera does to
+abbreviated names (step 5 of `PLAN.md`), and sets the hint threshold.
+
+- **Cases.** Abbreviated names (`I. pallida`, stored unexpanded in the
+  names database, 1,963 occurrences) in items where an ambiguous genus
+  with the same initial occurs only alone or with unlisted epithets, so
+  the current gnfinder gets no hint for it.
+- **Size.** About 500 abbreviated occurrences, from gold-dev and gold-test
+  titles only, split the same way. Labeled with the full name the
+  abbreviation stands for, or "not expandable" when the text does not
+  say. Same labeling protocol as the gold set.
+- **Measures.** Expansions gained (correct expansion that was missing),
+  expansions lost, and wrong expansions (for example `P. alba` expanded
+  with a false `Paris` or `Pink`), with and without the constraint, for
+  several hint thresholds.
+- **Controls.** About 200 abbreviated names whose genus is not ambiguous,
+  to check that the change does not hurt them.
+
+### LLM labels in training data
+
+The same LLM pass labels phase 2 hard cases for the training corpus.
+There, labels are LLM-only, and snippets where the models disagree are
+dropped. Noise costs more than coverage in training data, while gold must
+keep the hard cases.
+
+## Preserving the data
+
+The training corpus and the gold set must outlive their sources and stay
+comparable across releases. Holdout sets leak in three ways: the split
+moves when data is regenerated, the same text appears in several items,
+or the sealed set is used for tuning. Each has its own safeguard.
+
+### Split by title hash
+
+The split is computed, not stored as lists:
+
+```text
+bucket = hash(salt + title_id) mod 100
+   0–69  train       70–79  dev
+  80–89  gold-dev    90–99  gold-test
+```
+
+- The salt is set once, recorded in the manifest, and never changed.
+  Regeneration, a new BHL dump, or new items cannot move anything between
+  splits.
+- The hash uses the BHL title, not the item. Volumes of one journal and
+  repeated scans of one book are different items of the same title.
+  Splitting by item would put the same text in training and gold. The
+  `item_id` → `title_id` mapping comes from the BHL data export, since
+  the names database has only `item_id`.
+- Gold snippets are drawn only from gold buckets, training snippets only
+  from training buckets.
+- Reprints under different titles: before each release, check that no
+  training snippet matches a gold snippet exactly on normalized text of
+  about ±200 characters around the candidate.
+
+### Text stored, not only offsets
+
+The BHL dump is replaced from time to time (the rsync in
+`bhlocr/README.md` uses `--delete`), and new OCR shifts offsets. Each
+snippet stores its text window and the candidate offsets inside it, with
+`title_id`, `item_id`, `page_id` and the page offsets. Snippet IDs come
+from the page location, so regenerating from the same sources gives the
+same IDs, and existing labels attach to the same snippets.
+
+### Manifest
+
+Every release of the corpus or the gold set has a `manifest.json`:
+
+- names database file and checksum, BHL OCR dump date;
+- gndict version and checksums of `in-ambig/*.csv`;
+- gnfinder version, rules version, split salt;
+- counts per split, group and label;
+- format version.
+
+### Gold label history
+
+- Labels are kept in an append-only file, separate from snippets: snippet
+  ID, label, labeler (person, or LLM model and prompt version), date,
+  reason for a correction.
+- LLM pre-labels, human labels, the blind relabel and corrections are all
+  kept. The current label is the latest human entry.
+- The gold set has versions. Results are reported with the gold version.
+
+### Sealing gold-test
+
+- Gold-test is stored apart from everything else (see "Where to store").
+- The training loader refuses any snippet whose title hashes into a gold
+  bucket. It checks the hash itself, so a mixed-up file cannot leak.
+- A single evaluation command reports only aggregate metrics on
+  gold-test, never single snippets. Each run appends date, model,
+  gnfinder commit and results to `gold-test-log.md`, which shows how often
+  the test was opened.
+
+### Where to store
+
+GitHub and Hugging Face serve different needs; both are used.
+
+- **GitHub repository** (for example `gnames/gnfinder-corpus`), the
+  source of truth:
+  - generation scripts, rules, epithet lists, manifests;
+  - the gold set and its label history as JSON Lines. It is small (about
+    10 MB), and corrections are reviewed as diffs or pull requests;
+  - `gold-test-log.md`;
+  - the training corpus is not stored in git; it is rebuilt from sources
+    and rules, or taken from a release.
+- **Hugging Face dataset**, for publishing:
+  - `train`, `dev` and `gold-dev` splits as Parquet, which the dataset
+    viewer and `datasets` library read directly;
+  - a dataset card: labels and their meaning, label sources and measured
+    noise, split rule, sources, licenses, intended use;
+  - one tagged revision per release, matching the GitHub manifest;
+  - a DOI from Hugging Face, or a Zenodo archive of the GitHub release.
+- **Gold-test is not public at first.** Two reasons:
+  - published test data ends up in the training data of future LLMs, and
+    this plan uses LLMs as labelers and teachers, so a public gold-test
+    would contaminate its own evaluation;
+  - others tuning on it would overfit it as well.
+
+  It stays in a private repository (GitHub or Hugging Face). When it is
+  retired and replaced by a new gold-test, it is published as an extra
+  split. Every file carries a canary string, so LLM trainers can find
+  and exclude it.
+
+Sizes: the training corpus is about 150 MB as JSON Lines, about 40 MB as
+compressed Parquet. Both platforms handle this easily.
+
+### Licenses
+
+Most BHL items are in the public domain, but some are in copyright and
+shared with permission (CC BY-NC and others). The license of each item
+comes from BHL metadata and is stored with each snippet. Items whose
+license does not allow redistribution stay out of the public release.
+The dataset license must be compatible with the most restrictive
+license included, or the corpus is published in parts by license.
+
+## Coverage gap
+
+The database holds only what the gnfinder of 2025 found. Two additions:
+
+- Run the current `gnfinder -A --words-around 3` over the sampled pages.
+  Candidates it finds that are absent from the database get labels by the
+  same rules.
+- General prose (Wikipedia, news, legal texts, Spanish and French prose)
+  for negatives outside the biodiversity literature, as listed in
+  `PLAN.md`.
+
+## Phases
+
+False positives and real names are collected together, in the same
+sampling run. Most of the labeling effort goes to false positives first,
+and the hard positive cases come later.
+
+Reasons to collect both at once:
+
+- The model learns what separates the two senses. If a genus appears only
+  as `NOT_NAME` in training, the cheapest rule to learn is "this genus is
+  a false positive", and real uses such as `America bicolor` are lost.
+- Positives and negatives must come from the same kind of text. If false
+  positives come from 19th-century Latin descriptions and positives from
+  modern catalogues collected later, the model learns the style of the
+  text instead of the sense of the word.
+- Evaluation needs both. `PLAN.md` keeps a change only if false negatives
+  do not grow, and odds cannot be calibrated without positives.
+- Easy positives are almost free: 11.2M verified binomial occurrences
+  with ambiguous genera, and the same extraction code serves both labels.
+
+### Matched sampling
+
+- For each `NOT_NAME` snippet, draw `NAME` snippets of the same genus from
+  the same items, or from items of the same language and period.
+- Where a genus has almost no real uses (`La`, `Les`, `Die`), take
+  `NAME` snippets of other genera from the same items. Context features
+  use word classes, not the genus, so they still learn the contrast.
+- Record the matching in a `match_group` field, so balance can be checked
+  and changed later.
+
+### Phase 1: false positives and easy positives
+
+1. Load `in-ambig/genera.csv` and `in-ambig/uninomials.csv` into a
+   working SQLite database next to the BHLnames dump (attached, not
+   modified).
+   Load the BHL `item_id` → `title_id` mapping and item licenses; set the
+   split salt and assign every title to its bucket.
+2. Compute per-word statistics: uninomial occurrences, verified and
+   unverified binomial occurrences, and the lone-use and binomial-use
+   priors (see "Word priors"). Done: `fpcorpus stats`.
+3. Build the epithet word list: common words plus Latin descriptive terms
+   mined from frequent group A pairs.
+4. Label group A `NOT_NAME` by frequency and epithet.
+5. Classify group D words and check each word's prior on a sample. Detect
+   author slots from adjacent occurrences.
+6. Label easy `NAME` occurrences: `Exact` binomials of the same genera
+   with enough data sources or curation.
+7. Label group C genera with a clear prior (near 0 like `La`, near 1 like
+   `Helix`). Group C has priority among hard cases (see "Group C").
+8. Sample with matching, extract snippets from the OCR files, write the
+   first corpus.
+9. Rule audit: hand-check about 200 snippets per rule.
+10. Build the balanced core of the gold set (see "Gold labeling
+    protocol").
+11. Run the current gnfinder on gold-dev and once on gold-test to get a
+    baseline.
+12. Create the GitHub repository and the private gold-test store; write
+    the first manifest. Publish the phase 1 `train`, `dev` and `gold-dev`
+    splits on Hugging Face if licenses allow.
+
+The output of phase 1 is enough to start steps 2 and 3 of `PLAN.md`.
+
+### Phase 2: hard cases
+
+1. Label group C mixed genera by prior and page signals, including the
+   rule for misread uninomials in items with `NAME_OCR` pairs. LLM- and
+   hand-label the stratum of lone genera on pages without a binomial of
+   the same genus.
+2. Build the abbreviation evaluation set (see "Abbreviation
+   evaluation").
+3. Split group B into `NAME_OCR` and `NOT_NAME`.
+4. Find uninomials used as real names (lone genera in species lists,
+   group D words that turn out to be taxa in some literature).
+5. Add `gnfinder -A` candidates missing from the database, and general
+   prose negatives (see "Coverage gap").
+6. Add the hard cases, the natural sample and the blind relabel to the
+   gold set; use the spare where results show thin strata.
+7. LLM-label hard cases for the training corpus, dropping disagreements.
+
+## Open questions
+
+- Which LLMs for gold pre-labeling, and the prompt: the context window
+  shown and whether item metadata (title, year) is included.
+- Thresholds for frequency and data sources: tune on the hand-checked
+  samples.
+- Should `NAME_OCR` with a split genus (`Mus tela`) be in this corpus, or
+  only in the `PLAN_NGRAM.md` data?
+- Does BHL metadata give reliable language and date per item, for
+  stratification?
+- Language detection for snippets: per page, or per snippet window?
+- Repository names, and which organization owns the Hugging Face
+  dataset.
+- Dataset license, given the mix of BHL item licenses: one release with
+  the most restrictive compatible license, or separate parts?
+- When to retire and publish a gold-test: after a fixed time, or when the
+  chosen model ships?
