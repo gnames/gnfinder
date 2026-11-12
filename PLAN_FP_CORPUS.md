@@ -344,10 +344,37 @@ The table is `epithets` in the working database; descriptive terms are in
     (`Uva umbilicalis` → `Ulva umbilicalis`). Frequent pairs are word
     senses that look like a name by chance (`Folia glabra`,
     `Holia glabra`).
-- `NAME`: `Exact` match with enough data sources, for the same genera
-  (step 6). These balance the corpus.
+- `NAME` (`verified`, step 6): the binomial is an `Exact` match with
+  genus W, the record has at least 3 data sources, and W has binomial
+  prior `name`. These balance the corpus. Hybrid formulas and names with
+  more than one epithet are skipped.
+- Genera with binomial prior `word` get no `NAME` labels here. Their
+  strong exact pairs are mostly word senses that match a record:
+  descriptions (`Radix simplex`, `Corolla ovata`, `Pappus pilosus`),
+  idioms (`Cornu copiae`), junk (`La spatule`), mixed with real snails and
+  mussels (`Radix peregra`, `Musculus discors`). Neither the epithet
+  class nor the number of sources separates them.
+- Genera with prior `mixed` are left out too. Many are morphological terms
+  whose exact pairs include descriptions: `Discus magnus, orbicularis, in
+  fundo floris` (the floral disc), `Siliqua oblonga ... valvis carinatis`
+  (the pod). Their epithets are often missing from the descriptive list.
+  Samples: 2 of 35 `mixed` occurrences were descriptions, `name` samples
+  were all names.
+- So phase 1 has no genus with both `NAME` and `NOT_NAME` binomials:
+  `NOT_NAME` pairs belong to `word` genera, `NAME` pairs to `name` genera.
+  Matched sampling takes `NAME` snippets of other genera from the same
+  items (see "Matched sampling"). Real names of `word` and `mixed` genera,
+  the contrast inside one genus, come in phase 2.
 
-Results (2025 dump, all splits): 1.68M `NOT_NAME` occurrences of 102k
+`NAME` results (2025 dump, all splits): 9.69M occurrences of 222k pairs,
+3,084 genera and 160k items (train 6.74M, dev 1.05M, gold-dev 935k,
+gold-test 955k). The largest genera are `Helix` (1.7%), `Poa`, `Viola`,
+`Rosa`, `Rana` (1% each). 3% of the occurrences do not contain the genus
+as written: it is split at a line end (`So- lanum torvum`) or in
+capitals (`IRIS germanica`); no abbreviated genera. A random sample of 25
+checked in the text: all names.
+
+`NOT_NAME` results (2025 dump, all splits): 1.68M occurrences of 102k
 pairs, 2,384 genera and 104k items; 14k `UNSURE` (8.8k `ocr_suspect`,
 5.6k `ocr_pair`, 52 `ocr_item`). `Folia` is the largest genus with 13%
 (`La` 9%, `Les` 4%); sampling caps per word. Two random samples of 25
@@ -441,7 +468,7 @@ position (which is also a slot) fifty times more often.
 - `taxon`: real higher taxa and old group names (`Schizopoda`,
   `Scyphomedusae`, `Inarticulata`, `Anatidoe`), misspelled genera, and
   abbreviations of genera (`Tach.` for *Tachina*, `Anth. cardamines`,
-  `Cecid.`). Not labeled; phase 2, step 4.
+  `Cecid.`). Not labeled; phase 2, step 5.
 - Context samples changed the draft: `Gradientia` (Batrachia
   Gradientia), `Spatangi`, `Tach`, `Cecid`, `Anth`, `Helico` to `taxon`;
   `Ortho` (a pesticide brand) to `word`; `Kowalevski`, `Serus`, `Schal`
@@ -842,8 +869,9 @@ Reasons to collect both at once:
 5. Classify group D words and check each word's prior on a sample. Detect
    author slots from adjacent occurrences. Done: `fpcorpus groupd`,
    classes in `config/groupd-classes.tsv` (see "Group D").
-6. Label easy `NAME` occurrences: `Exact` binomials of the same genera
-   with enough data sources or curation.
+6. Label easy `NAME` occurrences: `Exact` binomials of genera with
+   binomial prior `name` and at least 3 data sources (see "Group A").
+   Done: `fpcorpus verified`.
 7. Label group C genera with a clear prior (near 0 like `La`, near 1 like
    `Helix`). Group C has priority among hard cases (see "Group C").
 8. Sample with matching, extract snippets from the OCR files, write the
@@ -868,13 +896,17 @@ The output of phase 1 is enough to start steps 2 and 3 of `PLAN.md`.
 2. Build the abbreviation evaluation set (see "Abbreviation
    evaluation").
 3. Split group B into `NAME_OCR` and `NOT_NAME`.
-4. Find uninomials used as real names (lone genera in species lists,
+4. Label real binomials of genera with binomial prior `word` and
+   `mixed` (`Radix peregra` against `Radix simplex`, `Discus rotundatus`
+   against `Discus magnus`), by page signals and LLM review. Phase 1
+   leaves them out (see "Group A").
+5. Find uninomials used as real names (lone genera in species lists,
    group D words that turn out to be taxa in some literature).
-5. Add `gnfinder -A` candidates missing from the database, and general
+6. Add `gnfinder -A` candidates missing from the database, and general
    prose negatives (see "Coverage gap").
-6. Add the hard cases, the natural sample and the blind relabel to the
+7. Add the hard cases, the natural sample and the blind relabel to the
    gold set; use the spare where results show thin strata.
-7. LLM-label hard cases for the training corpus, dropping disagreements.
+8. LLM-label hard cases for the training corpus, dropping disagreements.
 
 ## Open questions
 
