@@ -120,13 +120,20 @@ bhl/<item[:3]>/<item>/<item>-<page>-<seq>.txt
 page ID.
 
 `start` and `end` are character offsets into the page text with every
-`\n` replaced by `\r\n`. With that replacement, `text[start:end]` equals
-`verbatim`. This was checked on several pages.
+`\n` that does not follow `\r` replaced by `\r\n`. Pages written before
+2015 already have `\r` line ends and are used as they are; replacing
+every `\n` shifts their offsets (a third of a random sample). In
+`verbatim`, every `\r` and `\n` is written as `␤`. Checked on 400 random
+group A occurrences, all aligned:
 
 ```python
-t = open(path, encoding="utf-8").read().replace("\n", "\r\n")
-assert t[start:end] == verbatim
+raw = open(path, encoding="utf-8", newline="").read()  # keep \r
+t = re.sub(r"(?<!\r)\n", "\r\n", raw)
+assert re.sub(r"[\r\n]", "␤", t[start:end]) == verbatim
 ```
+
+Python's default `open()` turns `\r\n` into `\n`, which hides the
+difference.
 
 ## Candidate groups
 
@@ -312,12 +319,43 @@ The table is `epithets` in the working database; descriptive terms are in
 
 ### Group A
 
-- `NOT_NAME`: frequency ≥ 20 (to tune), epithet is a common word or
-  descriptive term, no correctly spelled genus with this epithet in the
-  item.
-- `NAME`: `Exact` match with enough data sources or curated, for the same
-  genera. These balance the corpus.
-- Rare pairs with a non-word epithet: `UNSURE`.
+- `NOT_NAME` (`freq_epithet`): the genus has binomial prior `word`, the
+  epithet is `common` or `descriptive` (see "Epithet list"), and no OCR
+  check below applies. Frequency alone is not needed: pairs with 1–4
+  occurrences of such genera and epithets are as clean as frequent ones
+  (`Thorax rufescente`, `Sina dans`).
+- Genera with binomial prior `name` or `mixed` are not labeled by this
+  rule: many of their unverified pairs are real names missing from the
+  databases (`Colchicum album`, `Campanula maxima`, `Bilharzia japonica`).
+  Genera with prior `rare` are left out too (2.6k occurrences).
+- OCR check. An alternative of `W e` is a verified binomial `X e`, with
+  `X` spelled correctly in the text and within one edit of `W` (two for
+  genera longer than 5 letters):
+  - `UNSURE` (`ocr_item`): the occurrence is in an item that contains an
+    alternative;
+  - `UNSURE` (`ocr_pair`), all occurrences of the pair: at least 2.5% of
+    them are in items with an alternative. `Primus serotina` (54%),
+    `Ama calva` (66%), `Madura tinctoria` (2.8%) are OCR errors of
+    `Prunus`, `Amia` and `Maclura` also where the item has no correct
+    spelling. Chance likeness stays below: `Folia caulina` 0.2%,
+    `Arabia petrea` (the place) 2.0%, `Lamina glabra` 2.3%;
+  - `UNSURE` (`ocr_suspect`), all occurrences: a pair with fewer than 20
+    occurrences and an alternative with at least 3 data sources
+    (`Uva umbilicalis` → `Ulva umbilicalis`). Frequent pairs are word
+    senses that look like a name by chance (`Folia glabra`,
+    `Holia glabra`).
+- `NAME`: `Exact` match with enough data sources, for the same genera
+  (step 6). These balance the corpus.
+
+Results (2025 dump, all splits): 1.68M `NOT_NAME` occurrences of 102k
+pairs, 2,384 genera and 104k items; 14k `UNSURE` (8.8k `ocr_suspect`,
+5.6k `ocr_pair`, 52 `ocr_item`). `Folia` is the largest genus with 13%
+(`La` 9%, `Les` 4%); sampling caps per word. Two random samples of 25
+checked in the text: all `NOT_NAME`, one grey case (`the Uva ursi`, a
+pharmacy name).
+
+`UNSURE` OCR pairs, with their `correction`, are candidates for
+`NAME_OCR` in phase 2.
 
 ### Group B
 
@@ -416,6 +454,7 @@ One record per snippet, JSON Lines (Parquet for publishing, see
 - `correction`: corrected name for `NAME_OCR`;
 - `label_source`: `freq_epithet`, `verified`, `fuzzy_ocr`, `genus_prior`,
   `page`, `word_prior`, `author_slot`, `cap_epithet`, `llm`, `human`;
+  for `UNSURE`: `ocr_item`, `ocr_pair`, `ocr_suspect`;
 - `match_group`: ID linking `NOT_NAME` snippets to their matched `NAME`
   snippets (see "Matched sampling");
 - `lang`: detected language of the snippet;
@@ -755,7 +794,8 @@ Reasons to collect both at once:
 3. Build the epithet word list: common words plus Latin descriptive terms
    mined from frequent group A pairs (see "Epithet list"). Done:
    `fpcorpus epithets`.
-4. Label group A `NOT_NAME` by frequency and epithet.
+4. Label group A `NOT_NAME` by genus prior and epithet, with an OCR
+   check (see "Group A"). Done: `fpcorpus groupa`, table `labels`.
 5. Classify group D words and check each word's prior on a sample. Detect
    author slots from adjacent occurrences.
 6. Label easy `NAME` occurrences: `Exact` binomials of the same genera
