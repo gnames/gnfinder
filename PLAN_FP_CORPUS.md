@@ -53,6 +53,24 @@ Where a label can only come from local context (authors, see below), the
 rule is documented in the `label_source` field, and the gold set is
 labeled by hand only.
 
+The same holds for signals that become detector features. The word
+priors and the epithet list label the corpus (`genus_prior`,
+`word_prior`, `freq_epithet`), and `PLAN.md` may also use them as
+features: the ambiguity score, and runs of Latin descriptive terms. A
+feature that decides a label predicts it perfectly on those snippets, so
+the model learns the labeling rule instead of the context, and scores on
+the auto-labeled dev set look better than they are. So:
+
+- a training run never uses a feature on snippets whose `label_source`
+  is the rule built from that feature: no prior feature on
+  `genus_prior` and `word_prior` snippets, no descriptive-term feature on
+  `freq_epithet` snippets. It drops the feature for those rows, or trains
+  the feature on rows from other sources (`page`, `llm`, `human`);
+- priors are computed from train and dev items only, so gold snippets
+  never contribute to them;
+- the effect of such features is judged only on the hand-labeled gold
+  set.
+
 ## Data sources
 
 ### Ambiguous words
@@ -254,6 +272,41 @@ genera that are also places, people or myths (`Medusa`, `Bahia`,
 Statistics are in the `word_stats` table of the working database. The
 thresholds are recorded in the code with these measurements, and the
 rule audit checks them.
+
+### Epithet list
+
+Epithets of group A pairs (binomials with an ambiguous genus that do not
+verify), counted in train and dev items. Each epithet gets a class:
+
+- `common`: in `common-eu-words.txt` of gndict (5,020 epithets, 222k
+  occurrences). The list holds function words of European languages
+  (`mit`, `della`, `les`) and some Latin (`floribus`, `caulibus`), but no
+  Latin descriptive terms.
+- `descriptive`: at least 20 occurrences, after at least 2 ambiguous
+  genera, and at least 80% of occurrences after genera with binomial
+  prior `word`. 4,776 epithets, 1.30M occurrences: Latin descriptive terms
+  (`alterna`, `opposita`, `ovata`, `filiformis`), their OCR variants
+  (`borcalis`), anatomy (`Sulcus intermedius`), ordinary words missing
+  from the common list (`femelle`, `gleiche`, `ebenfalls`).
+- `none`: the rest, 719k occurrences (440k with at least 20).
+
+The share of genera with prior `word` is skewed, not bimodal. Below 0.8,
+real epithets appear (`melanocephalus`, `fulvicollis` at 0.6–0.7);
+epithets after a single genus include unlisted species (`ladogensis`).
+Colors and other common epithets (`rubra`, `lutea`, `nigra`, `nana`,
+0.68–0.79) stay in `none`: they are real epithets as often as
+descriptions, so their pairs are left to other signals.
+
+A real epithet can be `descriptive` when its pairs are false positives:
+`Guatemala nigricollis` is a place before an epithet. The class describes
+the epithet's use after ambiguous genera, so it is a signal for group A
+only, not a general word list.
+
+`common` epithets after genera with binomial prior `name` (`capitulis`,
+`dahlia`, `tussis`) need the genus prior in the labeling rule (step 4).
+
+The table is `epithets` in the working database; descriptive terms are in
+`lists/descriptive-epithets.txt` of the corpus repository.
 
 ## Labeling rules
 
@@ -700,7 +753,8 @@ Reasons to collect both at once:
    unverified binomial occurrences, and the lone-use and binomial-use
    priors (see "Word priors"). Done: `fpcorpus stats`.
 3. Build the epithet word list: common words plus Latin descriptive terms
-   mined from frequent group A pairs.
+   mined from frequent group A pairs (see "Epithet list"). Done:
+   `fpcorpus epithets`.
 4. Label group A `NOT_NAME` by frequency and epithet.
 5. Classify group D words and check each word's prior on a sample. Detect
    author slots from adjacent occurrences.

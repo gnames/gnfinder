@@ -209,6 +209,28 @@ Comparison:
   (Platt or isotonic scaling), and report it as `oddsLog10`, so the rest
   of gnfinder does not change.
 
+#### Word priors and circular features
+
+The per-word priors and the descriptive-term list of `PLAN_FP_CORPUS.md`
+also produce the automatic labels of the corpus. Used naively as
+features, they predict those labels by construction: the model learns
+"prior `word` means `NOT_NAME`" and ignores the context. See "No circular
+labels" in `PLAN_FP_CORPUS.md`.
+
+- Train the context model on context only: mask the candidate, no prior
+  features, and keep the per-genus balance of `NAME` and `NOT_NAME` from
+  matched sampling, so the genus carries no information.
+- Apply the word prior separately, as prior odds. For Bayes this is the
+  natural form: posterior odds = prior odds (lone-use or binomial prior
+  of the word) × likelihood ratio of the context. Other models add the
+  prior's log-odds to their output. Calibrate the sum on the natural
+  sample of gold-dev.
+- A descriptive-term feature (`Folia alterna, approximata, ovata`) is not
+  trained on snippets labeled `freq_epithet`, which come from the same
+  list.
+- Judge any feature built from the priors or the list on gold-dev only;
+  the auto-labeled dev set overstates it.
+
 ### 4. Evaluate
 
 - Compare against the current behaviour on the sealed gold-test, once
