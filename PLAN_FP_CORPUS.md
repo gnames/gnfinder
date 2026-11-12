@@ -404,19 +404,62 @@ rescue. So:
 
 ### Group D
 
-- Places, common words, abbreviations, geology, personal names: per-word
-  prior, the same lone-use prior as for genera (signal 5). For words that
-  are never names in BHL, all occurrences are `NOT_NAME`. Check the prior
-  on a sample of each word first; drop words that turn out to be real taxa
-  in some literature.
-- Authors: the occurrence starts right after the end of another name
-  occurrence on the same page (a gap of a few characters, possibly with an
-  opening bracket), or right after an author-bearing name parsed by
-  gnparser. The `occurrences` table gives this directly from offsets.
-  Label `NOT_NAME` with `label_source = author_slot`. This rule uses
-  local context, so it is not used for the gold set.
-- Author names away from a name (`Loew described`, `according to Stal`)
-  are also `NOT_NAME`, by the per-word prior.
+The lone-use prior does not work for these words: they have no
+binomials, so `uni_support` is about 0 by construction, and all 458
+group D words that occur alone get prior `word`. They are classified
+instead by hand, in `config/groupd-classes.tsv` of the corpus
+repository, and the classes are checked against the position of each
+occurrence on its page (from offsets in the `occurrences` table):
+
+- slot: starts at most 3 characters after the end of a name that is not
+  a group D word (`Chrysops relictus Meigen`, `Nebrissa (Stal)`,
+  `Pyrausta Hübner`);
+- cap: starts 1 character after the end of a lone genus
+  (`Rumex Patientia`).
+
+| Class   | Words | Occurrences | slot  | cap   | Label                   |
+|---------|------:|------------:|------:|------:|-------------------------|
+| author  |   121 |       2.55M | 0.230 | 0.068 | `NOT_NAME`              |
+| word    |    45 |       1.34M | 0.013 | 0.007 | `NOT_NAME`              |
+| person  |    24 |        535k | 0.020 | 0.009 | `NOT_NAME`              |
+| place   |    20 |        426k | 0.013 | 0.006 | `NOT_NAME`              |
+| geology |     4 |        285k | 0.012 | 0.005 | `NOT_NAME`              |
+| abbrev  |     2 |        207k | 0.008 | 0.006 | `NOT_NAME`              |
+| epithet |   115 |        238k | 0.352 | 0.326 | none (`cap_epithet`, 7) |
+| taxon   |   127 |        100k | 0.076 | 0.040 | none (phase 2)          |
+
+Shares are of occurrences. Authors sit in the slot ten to twenty times
+more often than word-sense classes; capitalized epithets sit in the cap
+position (which is also a slot) fifty times more often.
+
+- `epithet`: capitalized epithets (`Patientia`, `Strumarium`,
+  `Edwardsii`, `Brasiliensis`), a third of them right after a genus.
+  After a genus they are `NAME` by the `cap_epithet` rule (step 7);
+  alone they are mixed (`Wangi`, `Corvi`, `Rossiae` are mostly a person,
+  a place or a title word, but appear as epithets in indexes), so they
+  are not labeled.
+- `taxon`: real higher taxa and old group names (`Schizopoda`,
+  `Scyphomedusae`, `Inarticulata`, `Anatidoe`), misspelled genera, and
+  abbreviations of genera (`Tach.` for *Tachina*, `Anth. cardamines`,
+  `Cecid.`). Not labeled; phase 2, step 4.
+- Context samples changed the draft: `Gradientia` (Batrachia
+  Gradientia), `Spatangi`, `Tach`, `Cecid`, `Anth`, `Helico` to `taxon`;
+  `Ortho` (a pesticide brand) to `word`; `Kowalevski`, `Serus`, `Schal`
+  to `author`; `Bassini` (the surgeon) to `person`.
+- Labels: `NOT_NAME` for the six word-sense classes, with
+  `label_source = author_slot` for authors in a slot and `word_prior`
+  otherwise. The author slot uses local context, so it is not used for
+  the gold set. Author names away from a name (`Loew described`,
+  `dispar Stal` in a list of epithets) are `word_prior`.
+
+Results: 5.34M `NOT_NAME` occurrences (587k `author_slot`, 4.75M
+`word_prior`). A random sample of 25 checked in the text: all correct.
+
+`word_stats` also counts unparsed names (cardinality 0, `Ame acaule`,
+`Afghanistan almorae`) as lone use. This gives 140 uninomials lone
+occurrences that do not exist; group D keeps only words with lone names.
+The prior of genera with such names may be slightly off; to fix in
+`stats` before priors become features.
 
 ## Sampling
 
@@ -797,7 +840,8 @@ Reasons to collect both at once:
 4. Label group A `NOT_NAME` by genus prior and epithet, with an OCR
    check (see "Group A"). Done: `fpcorpus groupa`, table `labels`.
 5. Classify group D words and check each word's prior on a sample. Detect
-   author slots from adjacent occurrences.
+   author slots from adjacent occurrences. Done: `fpcorpus groupd`,
+   classes in `config/groupd-classes.tsv` (see "Group D").
 6. Label easy `NAME` occurrences: `Exact` binomials of the same genera
    with enough data sources or curation.
 7. Label group C genera with a clear prior (near 0 like `La`, near 1 like
