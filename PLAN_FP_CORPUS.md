@@ -138,7 +138,10 @@ difference.
 0.48% of occurrences (1.34M) have `end <= start`: `start` is in the
 trailing whitespace of the page, and the name sits at the top of the next
 page, with `end` an offset there. All commands that use page offsets skip
-them; see `BUGS.md` in the corpus repository.
+them; see `BUGS.md` in the corpus repository. Another 0.23% of sampled
+occurrences point to the wrong place on their page (shifted by 1 to over
+100 characters, likely re-OCRed pages); extraction checks every snippet
+against its verbatim and skips these.
 
 ## Candidate groups
 
@@ -556,30 +559,94 @@ real lone occurrences and became `rare`; no word moved between `word`,
   separate prior. Otherwise "botanical page" would read as "name
   context".
 
+### Phase 1 sampling as built
+
+`fpcorpus sample` (table `snippets`) and `fpcorpus extract` (the JSON
+Lines files):
+
+- **Cells.** Labels are capped per cell: word, group, label and label
+  source (`Folia`/A/`NOT_NAME`/`freq_epithet`). The word is the genus of
+  a binomial, or the lone word. A cap per word alone would let one rule
+  crowd out another for the same word.
+- **Caps.** At most 50 snippets per cell, and at most 3 per cell from one
+  item. Within a cell, one occurrence is taken from every item first, then
+  a second, and so on, so the sample spreads over items. A cap of 200
+  gave 1.9M snippets (about 2.3 GB of JSON Lines) for 12,416 cells, far
+  more than training needs; 50 keeps about 240 snippets per rule for the
+  smallest rules, enough for the rule audit.
+- **Order.** Occurrences are ordered by a hash of the page location with
+  a fixed salt (`sample:` plus the split salt), so reruns draw the same
+  snippets, and new labels do not move old ones.
+- **Language and period.** Not stratified in sampling. Each snippet
+  carries the item's language and year from BHL metadata, and balance by
+  language or period is a setting of a training run. Snippet-level
+  language detection is still open: `whatlanggo` has no Latin, the
+  language that matters most here.
+- **`UNSURE`.** Sampled with the same caps, never matched. Training drops
+  them; they serve the rule audit and phase 2 review.
+
+Results, all splits:
+
+| Group | Label      | Source         | Words | Sampled | Matches only |
+|-------|------------|----------------|------:|--------:|-------------:|
+| A     | `NOT_NAME` | `freq_epithet` | 2,382 |  85,934 |              |
+| A     | `NAME`     | `verified`     | 1,468 |  70,741 |       64,631 |
+| A     | `UNSURE`   | OCR rules      |   658 |   6,845 |              |
+| C     | `NOT_NAME` | `genus_prior`  | 3,055 | 139,633 |              |
+| C     | `NAME`     | `genus_prior`  | 1,750 |  80,433 |      118,173 |
+| C     | `NAME`     | `cap_epithet`  | 2,432 |  71,556 |              |
+| C     | `UNSURE`   | `ocr_item`     |   334 |   3,985 |              |
+| D     | `NOT_NAME` | `word_prior`   |   216 |  10,707 |              |
+| D     | `NOT_NAME` | `author_slot`  |   121 |   5,359 |              |
+
+658k snippets were sampled and 656k extracted (1,544 failed the verbatim
+check). The files hold 456k train, 74k dev, 63k gold-dev and 63k
+gold-test snippets, about 870 MB in all; text windows average 870
+characters.
+
 ## Output
 
 One record per snippet, JSON Lines (Parquet for publishing, see
 "Preserving the data"):
 
 - `id`: stable snippet ID, `hash(item_id, page_id, start, end)` with
-  offsets in the page;
-- `title_id`, `item_id`, `page_id`: BHL identifiers;
+  offsets in the page (first 8 bytes of SHA-256 of `item:page:start:end`,
+  as hex);
+- `title_group`, `item_id`, `page_id`: BHL identifiers. Titles that
+  share items form a title group, and the split is computed per group,
+  so the record carries the group, not a single title;
+- `page_start`, `page_end`: offsets of the candidate in the page, as in
+  the dump (`\n` counted as `\r\n`);
 - `split`: `train`, `dev`, `gold-dev`, `gold-test`, from the title hash;
-- `license`: license of the BHL item;
-- `start`, `end`: offsets of the candidate in the snippet;
+- `license`, `cc_code`: license class of the BHL item (`public`,
+  `cc-restricted`, `in-copyright`, `unknown`) and its Creative Commons
+  code;
+- `item_lang`, `year`: language and year of the item, from BHL metadata;
+- `start`, `end`: offsets of the candidate in the snippet text, in
+  characters (Unicode code points);
 - `verbatim`: candidate as in the text;
 - `candidate`: normalized candidate;
+- `word`: genus of a binomial, or the lone word;
 - `group`: A, B, C, D;
+- `kind`: `binomial`, `lone` (a lone genus or uninomial), `cap_epithet`;
 - `label`: `NAME`, `NAME_OCR`, `NOT_NAME`, `UNSURE`; gold also uses
   `UNRESOLVABLE`;
 - `correction`: corrected name for `NAME_OCR`;
 - `label_source`: `freq_epithet`, `verified`, `fuzzy_ocr`, `genus_prior`,
   `page`, `word_prior`, `author_slot`, `cap_epithet`, `llm`, `human`;
   for `UNSURE`: `ocr_item`, `ocr_pair`, `ocr_suspect`;
+- `sampled`: true if drawn by the cell cap, false if added only as the
+  match of an anchor;
 - `match_group`: ID linking `NOT_NAME` snippets to their matched `NAME`
-  snippets (see "Matched sampling");
-- `lang`: detected language of the snippet;
-- `text`: window around the candidate (about ±500 characters).
+  snippets (see "Matched sampling"); the ID of the `NOT_NAME` snippet;
+- `match_level`: how the match was found (see "Matched sampling");
+- `lang`: detected language of the snippet (not yet; see "Phase 1
+  sampling as built");
+- `text`: window around the candidate, 500 characters on each side,
+  trimmed to whole words and to the page. Every line break is `\n`.
+
+Train, dev and gold-dev go to one directory, gold-test to another, kept
+apart (see "Sealing gold-test").
 
 ## Classifier-agnostic data
 
@@ -613,6 +680,8 @@ the document-level prior.
 ## Corpus size
 
 - Training: about 50k `NOT_NAME` and 50k matched `NAME` snippets. The
+  phase 1 corpus has more (168k `NOT_NAME` and 282k `NAME` in train); a
+  training run draws from it. The
   context model has a few hundred features at most and stops improving
   after tens of thousands of examples. Past that point, breadth (genera,
   languages, periods, items) matters more than count. Extraction is
@@ -902,6 +971,30 @@ Reasons to collect both at once:
 - Record the matching in a `match_group` field, so balance can be checked
   and changed later.
 
+As built in phase 1, each sampled `NOT_NAME` snippet (the anchor) gets
+one `NAME` snippet of the same kind: a binomial for a binomial, a lone
+genus for a lone genus or uninomial. Otherwise the model could learn that
+binomials are names and lone words are not. The `NAME` snippet comes from
+the first level that has one, and serves one anchor only:
+
+| Level           | Source of the `NAME` snippet                   | Pairs   |
+|-----------------|------------------------------------------------|--------:|
+| `genus_item`    | same word, same item                           |       0 |
+| `genus_stratum` | same word, same split, language and period     |       0 |
+| `item`          | another word, same item                        | 195,783 |
+| `stratum`       | another word, same split, language and period  |  42,010 |
+
+3,840 anchors (1.6%) have no match. The genus levels are empty in phase
+1: a genus has lone `NAME` or lone `NOT_NAME` labels by its prior, never
+both, and `verified` binomials come only from genera with no
+`freq_epithet` pairs. They fill in phase 2, with mixed genera and real
+binomials of word genera. Strata include the split, so a match never
+crosses splits.
+
+Sample pairs show the label noise the rule audit has to measure: `Idea`
+(a butterfly genus, lone prior `name`) in an Italian text on philosophy,
+and `Serus` in a table, labeled an author slot.
+
 ### Phase 1: false positives and easy positives
 
 1. Load `in-ambig/genera.csv` and `in-ambig/uninomials.csv` into a
@@ -928,7 +1021,8 @@ Reasons to collect both at once:
    groupc` (see "Group C"). Also fixed: unparsed names counted as lone
    use, and occurrences that cross a page boundary (see "Text").
 8. Sample with matching, extract snippets from the OCR files, write the
-   first corpus.
+   first corpus. Done: `fpcorpus sample` and `fpcorpus extract` (see
+   "Phase 1 sampling as built").
 9. Rule audit: hand-check about 200 snippets per rule.
 10. Build the balanced core of the gold set (see "Gold labeling
     protocol").
