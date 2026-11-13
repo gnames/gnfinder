@@ -135,6 +135,11 @@ assert re.sub(r"[\r\n]", "␤", t[start:end]) == verbatim
 Python's default `open()` turns `\r\n` into `\n`, which hides the
 difference.
 
+0.48% of occurrences (1.34M) have `end <= start`: `start` is in the
+trailing whitespace of the page, and the name sits at the top of the next
+page, with `end` an offset there. All commands that use page offsets skip
+them; see `BUGS.md` in the corpus repository.
+
 ## Candidate groups
 
 ### A. Binomials with an ambiguous genus, not verified
@@ -366,9 +371,9 @@ The table is `epithets` in the working database; descriptive terms are in
   items (see "Matched sampling"). Real names of `word` and `mixed` genera,
   the contrast inside one genus, come in phase 2.
 
-`NAME` results (2025 dump, all splits): 9.69M occurrences of 222k pairs,
-3,084 genera and 160k items (train 6.74M, dev 1.05M, gold-dev 935k,
-gold-test 955k). The largest genera are `Helix` (1.7%), `Poa`, `Viola`,
+`NAME` results (2025 dump, all splits): 9.67M occurrences of 222k pairs,
+3,084 genera and 160k items (train 6.73M, dev 1.05M, gold-dev 933k,
+gold-test 953k). The largest genera are `Helix` (1.7%), `Poa`, `Viola`,
 `Rosa`, `Rana` (1% each). 3% of the occurrences do not contain the genus
 as written: it is split at a line end (`So- lanum torvum`) or in
 capitals (`IRIS germanica`); no abbreviated genera. A random sample of 25
@@ -413,6 +418,52 @@ pharmacy name).
 - If an item has `NAME_OCR` binomials for a genus, uninomial occurrences
   of the misread form in that item are not labeled `NOT_NAME`. A lone
   `Ibis` in an item full of `Iris` names is likely `Iris`.
+
+Phase 1 rules as built (`fpcorpus groupc`, step 7), in order:
+
+- cap: the occurrence starts one space after a lone genus G on the same
+  page. If `G w` (w lowercased) verifies with genus G, it is `NAME`
+  (`cap_epithet`), whatever the prior. If it does not verify, it is not
+  labeled: a capitalized word after a genus is often a cultivar or an
+  unrecorded epithet (`Viburnum Opulus Nana`, `Imperialis (Imperial
+  Canterbury Bells)`), and the prior says nothing about it. G must not be
+  a `word` genus or a group D word-sense word, so `La Plata` stays
+  `NOT_NAME`. Group D words of class `epithet` get this rule too.
+- ocr: a `word` genus in an item where group A has `UNSURE` OCR pairs of
+  the same genus is `UNSURE` (`ocr_item`), with the corrected genus.
+  Phase 1 has no confirmed `NAME_OCR` pairs yet, so the rule uses the
+  suspected ones and is broad: lone `Corolla` in items with a suspected
+  `Coronilla` pair, `Mexico` with `Medica`. It costs 0.6% of the `word`
+  side; phase 2 narrows it to confirmed `NAME_OCR` pairs.
+- prior: lone-use prior `word` gives `NOT_NAME`, `name` gives `NAME`
+  (`genus_prior`). `mixed` and `rare` genera are labeled only by the cap
+  rule.
+
+Accuracy of the prior, from samples weighted by occurrences:
+
+- `name`: 37 of 40 are names. Errors: a myth (`the heads of the Hydra`),
+  a journal (`THE NAUTILUS publishes`), an author (`Ritzema Bos`). Many
+  correct ones are binomials with a capitalized epithet that gnfinder
+  split (`Cypripedium Spicerianum`, `Pecten Crestensis`).
+- `word`: 26 of 30 are words: people, places, journals (`Linnaea`,
+  `Rhodora`, `Hedwigia` alone are mostly journal titles), `Trias`. Errors:
+  an organism (`Bathybius`), a species referred to by its epithet (`le
+  Carinatus`), and two capitalized epithets after a genus (`Euphorbia
+  Ipecacuanha`, `Crataegus Azarolus`), which the cap rule now takes.
+
+About 10% noise in `genus_prior` labels. The rule audit (step 9) measures
+it on 200 snippets per prior; training may weight these labels lower.
+
+Results (2025 dump, all splits): 17.7M `NOT_NAME` (`La` 2.1M, `Les`
+1.3M, `Die` 0.7M, `Flora`, `Paris`, `Folia`), 9.08M `NAME` by prior
+(`Iris` 226k, `Helix` 154k), 1.08M `NAME` by `cap_epithet` (`Indica`,
+`Chinensis`, `Cyanus`, `Forsteriana`, `Carota`, `Strobus`), 111k
+`UNSURE`. A random sample of 22 `cap_epithet` occurrences: all names,
+many in capitals (`STRIX FLAMMEA`, `BUFO MARINUS`). One had the right
+label for the wrong reason: in `Buccinum, Cassis,` the previous span
+includes the comma, so a genus in a list looked like an epithet; the cap
+rule should also check that the previous verbatim does not end in
+punctuation.
 
 Group C has priority among the hard cases. Lone ambiguous genera are what
 the current hard constraint blocks (step 5 of `PLAN.md`), and their gold
@@ -479,14 +530,14 @@ position (which is also a slot) fifty times more often.
   the gold set. Author names away from a name (`Loew described`,
   `dispar Stal` in a list of epithets) are `word_prior`.
 
-Results: 5.34M `NOT_NAME` occurrences (587k `author_slot`, 4.75M
-`word_prior`). A random sample of 25 checked in the text: all correct.
+Results: 5.30M `NOT_NAME` occurrences (586k `author_slot`, 4.71M
+`word_prior`), after occurrences crossing a page boundary were dropped
+(5.34M before). A random sample of 25 checked in the text: all correct.
 
-`word_stats` also counts unparsed names (cardinality 0, `Ame acaule`,
-`Afghanistan almorae`) as lone use. This gives 140 uninomials lone
-occurrences that do not exist; group D keeps only words with lone names.
-The prior of genera with such names may be slightly off; to fix in
-`stats` before priors become features.
+`word_stats` first counted unparsed names (cardinality 0, `Ame acaule`,
+`Afghanistan almorae`) as lone use. Fixed in step 7: 431 words had no
+real lone occurrences and became `rare`; no word moved between `word`,
+`mixed` and `name`.
 
 ## Sampling
 
@@ -873,7 +924,9 @@ Reasons to collect both at once:
    binomial prior `name` and at least 3 data sources (see "Group A").
    Done: `fpcorpus verified`.
 7. Label group C genera with a clear prior (near 0 like `La`, near 1 like
-   `Helix`). Group C has priority among hard cases (see "Group C").
+   `Helix`), and capitalized epithets after a genus. Done: `fpcorpus
+   groupc` (see "Group C"). Also fixed: unparsed names counted as lone
+   use, and occurrences that cross a page boundary (see "Text").
 8. Sample with matching, extract snippets from the OCR files, write the
    first corpus.
 9. Rule audit: hand-check about 200 snippets per rule.
