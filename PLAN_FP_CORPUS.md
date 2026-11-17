@@ -648,6 +648,95 @@ One record per snippet, JSON Lines (Parquet for publishing, see
 Train, dev and gold-dev go to one directory, gold-test to another, kept
 apart (see "Sealing gold-test").
 
+## Rule audit, phase 1
+
+`fpcorpus audit` draws 200 snippets for each rule that gives `NAME` or
+`NOT_NAME` (UNSURE rules are left out), from train and dev, from
+snippets drawn by the cell caps. The sample therefore measures noise in
+the corpus as a training run sees it: per-word caps give rare words more
+weight than they have in BHL, and rare words have weaker priors. Claude
+labeled all 1,400 snippets without seeing the rule's label; labels and
+reasons are in `audit/rule-audit-claude.tsv` of the corpus repository.
+
+| Rule                       | Agree | Opposite | Unsure | Error (95% CI)   |
+|----------------------------|------:|---------:|-------:|------------------|
+| `verified` NAME            |   199 |        0 |      1 | 0.0% (0–1.9)     |
+| `freq_epithet` NOT_NAME    |   159 |       22 |     19 | 12.2% (8–18)     |
+| `genus_prior` NAME         |   182 |       15 |      3 | 7.6% (5–12)      |
+| `genus_prior` NOT_NAME     |   141 |       50 |      9 | 26.2% (21–33)    |
+| `cap_epithet` NAME         |   197 |        3 |      0 | 1.5% (0.5–4)     |
+| `word_prior` NOT_NAME      |   197 |        3 |      0 | 1.5% (0.5–4)     |
+| `author_slot` NOT_NAME     |   192 |        8 |      0 | 4.0% (2–8)       |
+
+Error is opposite labels over decided snippets (Claude's `NAME_OCR`
+counts as an error of a `NAME` rule only when the rule said
+`NOT_NAME`).
+
+An expert then reviewed 259 of these on a review page that links each
+snippet to its BHL page scan: every one of the 133 disagreements, and
+126 agreements (12 to 24 per rule). Verdicts are in the `user_verdict`
+and `user_note` columns of the same file. A disagreement counts as a rule
+error when the expert sided with Claude, or chose "neither" with a note
+saying the rule label is wrong (an epithet of a genus elsewhere on the
+page, or an OCR misreading of a name). It counts as undecided when Claude
+said `UNSURE`, or when "neither" came without such a note (Unsure
+below). Errors found among the checked agreements are scaled up to all
+agreements of the rule. Claude is the error from Claude's labels alone.
+
+| Rule                    | Errors | Unsure | Error (95% CI) | Claude |
+|-------------------------|-------:|-------:|----------------|-------:|
+| `verified` NAME         |      0 |      0 | 0.0% (0–2)     |   0.0% |
+| `freq_epithet` NOT_NAME | 20 + 1 |     16 | 15.4% (11–21)  |  12.2% |
+| `genus_prior` NAME      |     12 |      2 | 6.1% (4–10)    |   7.6% |
+| `genus_prior` NOT_NAME  |     47 |      5 | 24.1% (19–31)  |  26.2% |
+| `cap_epithet` NAME      |      2 |      0 | 1.0% (0–4)     |   1.5% |
+| `word_prior` NOT_NAME   |      3 |      0 | 1.5% (1–4)     |   1.5% |
+| `author_slot` NOT_NAME  |      8 |      0 | 4.0% (2–8)     |   4.0% |
+
+The expert mostly confirmed Claude's labels: 18 of the 133
+disagreements went to the rule. The `freq_epithet` figure rests on one
+error among 19 checked agreements (`Pompilius` alone, the epithet of
+`Nautilus pompilius`). Scaling it to all 159 agreements adds about 8
+errors. Without it, the
+rate is 10.9%. The expert's notes add two error sources: epithets cited
+alone, far from their genus (`Glandulosa vera` for `Aquilegia glandulosa`,
+`Imperialis` for `Centaurea imperialis`), and OCR misreadings of a genus
+that turn a name into a word pair (`Ava obscura` for `Ena obscura`, `Ares
+physodes`). Both are hard for a text check; the context model has to
+learn them.
+
+Where the errors come from:
+
+- **Capitalized epithets the cap rule misses** (most of the 50
+  `genus_prior` NOT_NAME errors, and 7 of 8 `author_slot` errors):
+  - after an abbreviated genus: `S. Otites`, `M. TRIFIDA`, `Agr.
+    Occulta`;
+  - after a genus the 2025 gnfinder did not find, so the cap rule never
+    saw it: `Pinus Taeda`, `Pteris AQUILINA`, `Pyrus Aucuparia`;
+  - in lists of epithets with the genus given once: `Recurva, Repens,
+    Rubra`;
+  - `author_slot` never applies the cap check: `Balanoglossus
+    Kowalevski`, `Gelechia Vilella`, `Pecten Aldrovandi` look like
+    authors.
+- **Real genera with a `word` lone prior**, in indexes and synonymies:
+  `Lucilla`, `Carnifex`, `Acajou`, `Apex` (subgenus).
+- **`genus_prior` NAME on vernacular uses**: `Houbara Bustard`, `Axis
+  Deer`, `Bell's Vireo`, `Jalapa Trogon`, plus persons (`Anna`) and
+  places (`Palmyra`). These are real false positives that the context
+  model should learn; the prior cannot see them.
+- **`freq_epithet` borderline cases**: pre-Linnaean plant names
+  (`Melopepo teres`, `Irio altera`), nursery catalog headings that give
+  only the epithet and variety (`Majalis rosea`, `Spicata rosea`), and a
+  few real binomials whose genus is a word genus (`Zoe robusta`,
+  `Polymorpha patens` of Stackhouse).
+
+Proposed fix, not yet decided: a text check before `genus_prior`
+NOT_NAME and `author_slot`. If the token before the candidate on the
+page is a capitalized word or a genus abbreviation (`S.`, `Agr.`), and
+the pair verifies (for an abbreviation, the epithet is known for a genus
+with that initial), the candidate is a capitalized epithet: `NAME`
+(`cap_epithet`) or left unlabeled.
+
 ## Classifier-agnostic data
 
 The corpus, the evaluation sets and the labeling rules do not assume a
@@ -1023,7 +1112,11 @@ and `Serus` in a table, labeled an author slot.
 8. Sample with matching, extract snippets from the OCR files, write the
    first corpus. Done: `fpcorpus sample` and `fpcorpus extract` (see
    "Phase 1 sampling as built").
-9. Rule audit: hand-check about 200 snippets per rule.
+9. Rule audit: hand-check about 200 snippets per rule. Done:
+   `fpcorpus audit` drew 200 snippets per labeling rule from train and
+   dev; Claude labeled them blind; an expert reviewed all 133
+   disagreements and 126 agreements (see "Rule audit, phase 1"). The fix
+   for missed capitalized epithets is not decided.
 10. Build the balanced core of the gold set (see "Gold labeling
     protocol").
 11. Run the current gnfinder on gold-dev and once on gold-test to get a
