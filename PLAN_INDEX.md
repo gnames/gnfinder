@@ -147,6 +147,87 @@ profile, and reconstructed names that fit it gain weight.
 Unverified reconstructed names can also be passed to the fuzzy-matching
 checks of `PLAN_NGRAM.md`, which handles OCR errors inside indices.
 
+## Shortcut: lone epithets through `/abbr_names`
+
+A cheaper first step that needs no region classifier and no changes in
+gnames. Lone epithets after a detected genus are sent to the existing
+gnames `/abbr_names` endpoint as abbreviated names with a short genus
+prefix (`Brassica` -> `Bra. napus`, `Bra. oleracea`, ...). Lists that do
+not resolve give nothing, which is an acceptable failure mode; the ones
+that do resolve give new names with group-level evidence.
+
+### What the endpoint already provides
+
+- **Prefixes of any length.** `Bra.` is a valid abbreviation; candidate
+  genera are filtered by `HasPrefix(genus, prefix)`.
+- **Prefix length does not change scores.** Evidence is measured against
+  all genera with the same first letter (`FirstLetter`,
+  `AbbrPrefixSize`). A 3-letter prefix only leaves fewer candidates, so
+  one acceptance threshold works for any prefix length.
+- **Genus hints.** `GenusHints` raises the rank of a genus without
+  excluding other candidates. The last detected genus is sent as a hint.
+- **Group scoring.** All epithets of a run go in one request, and
+  `Tolerance` allows some of them to be unmatched. A list with a few
+  junk lines still resolves; a run of prose words usually does not.
+
+### Building runs
+
+- A **run** is the lone lowercase tokens after the last genus (full or
+  abbreviated) and up to the next capitalized genus.
+- Each epithet of a run must be in `InSpecies` or `InAmbigSpecies`, not
+  in `NotInSpecies`, and be at least 3 letters long. This needs a
+  dictionary lookup on every lowercase token. Measured on the 1 MB
+  `seashells_book.txt`: ~3.4 ms for 104k lookups (~33 ns each, no
+  allocations), about +5% of a heuristic-only run (~65 ms) and +2% with
+  Bayes (~174 ms). Lowercasing must avoid allocations
+  (`strings.ToLower` on every token raises the cost to ~12 ms).
+- A rank (`Ranks`) followed by an epithet attaches to the previous
+  epithet and is sent as a trinomial.
+- **Minimum size:** at least 3 epithets in a run, at least 2 of them in
+  `InSpecies` (not only `InAmbigSpecies`). Runs of common epithets
+  (`alba`, `minor`, `major`) occur in prose and match some genus with
+  almost any prefix.
+- The prefix is the first 3 letters of the last genus. A genus of 3
+  letters or less is sent in full.
+
+### Accepting results
+
+If the returned genus differs from the last detected genus, the header
+was usually missed or the list moved to another genus. Another genus
+that only shares the prefix is then most likely wrong as well. So:
+
+- **Accept** when the top candidate is the last detected genus.
+- **Accept** when the top candidate is a close spelling variant of it
+  (small edit distance), which covers OCR errors in the header genus
+  (`Brassiea` -> `Brassica`). The prefix survives such errors; this is
+  where the endpoint is better than plain verification.
+- **Reject** any other winner with the same prefix. This loses some
+  recall and avoids false positives that are hard to notice later.
+
+A simpler alternative is to verify `LastGenus epithet` for every epithet
+of a run in one gnverifier batch. `/abbr_names` adds group-level scoring
+(the main protection against prose) and tolerance to OCR errors in the
+genus.
+
+### Cost
+
+- Local: the dictionary lookups above.
+- Network: one `/abbr_names` request per run, since a request takes one
+  abbreviation. Requests for different runs can go in parallel. If
+  documents with many lists make this a bottleneck, a batch endpoint
+  for several groups per request is the gnames-side change to make.
+
+### Relation to the full approach
+
+The shortcut covers the genus-header pattern without region detection:
+the run gates and group scoring take the place of the classifier.
+Inverted pairs are not covered. Output needs the same multiple spans as
+the full approach (genus span separate from the epithet span), with
+reconstruction type `genusHeader` and the `/abbr_names` score.
+
+After it is built, measure how much index recall remains for the region
+classifier and grammars, and decide whether they are still needed.
+
 ## Main risk
 
 Reading lowercase words as epithets is very error-prone in prose. The
@@ -209,11 +290,14 @@ dictionaries, verification, taxonomic profile and context.
 ## Order of work
 
 1. Build an annotated set of index, checklist and prose pages.
-2. Add line splitting based on token offsets and the original text.
-3. Implement region features, using the existing dictionaries, and train
+2. Implement the `/abbr_names` shortcut (lone epithet runs, gates,
+   acceptance rule) behind an opt-in flag. Measure precision and recall
+   on the annotated set, and decide whether the steps below are needed.
+3. Add line splitting based on token offsets and the original text.
+4. Implement region features, using the existing dictionaries, and train
    the region classifier. Measure it on its own.
-4. Implement the inverted-pair grammar (simpler, no state).
-5. Implement the genus-header grammar, including rank lines.
-6. Add verification and `InAmbigGenusSp` checks for reconstructed names.
-7. Design the output schema changes together with `PLAN_NGRAM.md`.
-8. Add the opt-in flag, tune thresholds, decide on enabling by default.
+5. Implement the inverted-pair grammar (simpler, no state).
+6. Implement the genus-header grammar, including rank lines.
+7. Add verification and `InAmbigGenusSp` checks for reconstructed names.
+8. Design the output schema changes together with `PLAN_NGRAM.md`.
+9. Add the opt-in flag, tune thresholds, decide on enabling by default.
