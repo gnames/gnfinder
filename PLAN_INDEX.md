@@ -188,7 +188,12 @@ that do resolve give new names with group-level evidence.
   (`alba`, `minor`, `major`) occur in prose and match some genus with
   almost any prefix.
 - The prefix is the first 3 letters of the last genus. A genus of 3
-  letters or less is sent in full.
+  letters or less is sent in full. See "OCR errors in the genus" for
+  the retry with a 1-letter prefix.
+- OCR errors inside a run: a damaged epithet fails the `InSpecies`
+  check. A single such token between valid epithets does not break the
+  run; it is sent with the others and `Tolerance` absorbs it if it does
+  not match.
 
 ### Accepting results
 
@@ -199,10 +204,38 @@ that only shares the prefix is then most likely wrong as well. So:
 - **Accept** when the top candidate is the last detected genus.
 - **Accept** when the top candidate is a close spelling variant of it
   (small edit distance), which covers OCR errors in the header genus
-  (`Brassiea` -> `Brassica`). The prefix survives such errors; this is
-  where the endpoint is better than plain verification.
-- **Reject** any other winner with the same prefix. This loses some
-  recall and avoids false positives that are hard to notice later.
+  (`Brassiea` -> `Brassica`). This is where the endpoint is better than
+  plain verification.
+- **Reject** any other winner. This loses some recall and avoids false
+  positives that are hard to notice later.
+
+### OCR errors in the genus
+
+The prefix is a hard filter (`HasPrefix(genus, prefix)`), not a score.
+An OCR error inside the prefix (`Bnassica` -> `Bna.`) removes the right
+genus from the candidates, and no acceptance rule can bring it back.
+The more letters the prefix has, the more likely this is.
+
+Two passes handle it:
+
+1. **3-letter prefix.** Most runs resolve here: few candidates, and the
+   genus hint ranks the header genus first.
+2. **1-letter prefix**, only for runs that did not resolve in pass 1
+   (no candidates, or a winner rejected by the rules above). The same
+   run is sent again with the first letter as prefix and the detected
+   genus as hint. Evidence is measured against the first letter in
+   both passes, so scores stay comparable; only the number of competing
+   candidates grows. A winner is accepted only if it fuzzy-matches the
+   detected genus (small edit distance), so `Bnassica` resolves to
+   `Brassica` and unrelated `B*` genera are rejected.
+
+The second request is made only for failed runs, so its cost scales
+with the number of damaged or unknown headers, not with the number of
+lists.
+
+Not covered: OCR errors in the first letter (`B`/`R`, `C`/`G`, `E`/`F`,
+`I`/`l`). Trying OCR-confusable first letters would be a third pass;
+add it only if the annotated set shows such errors are common.
 
 A simpler alternative is to verify `LastGenus epithet` for every epithet
 of a run in one gnverifier batch. `/abbr_names` adds group-level scoring
@@ -213,7 +246,8 @@ genus.
 
 - Local: the dictionary lookups above.
 - Network: one `/abbr_names` request per run, since a request takes one
-  abbreviation. Requests for different runs can go in parallel. If
+  abbreviation, plus a second request for each run that failed the
+  first pass. Requests for different runs can go in parallel. If
   documents with many lists make this a bottleneck, a batch endpoint
   for several groups per request is the gnames-side change to make.
 
