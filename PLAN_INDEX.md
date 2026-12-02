@@ -262,6 +262,81 @@ reconstruction type `genusHeader` and the `/abbr_names` score.
 After it is built, measure how much index recall remains for the region
 classifier and grammars, and decide whether they are still needed.
 
+## Blind genus resolution: epithets to genera
+
+A third layer after the two-pass lookup: resolve a run of epithets to
+genera without any letters of the genus. It needs a new gnames endpoint,
+but mostly reuses the `/abbr_names` scoring.
+
+### Why it generalizes `/abbr_names`
+
+`/abbr_names` scores a candidate genus with (`score.go`, `evidence`):
+
+```text
+evidence = log10(prefixSize / keyGenera) - log10(genusSize)
+```
+
+- `prefixSize`: size (distinct epithet stems) of all genera with the
+  first letter of the prefix;
+- `keyGenera`: number of genera with this epithet stem;
+- `genusSize`: size of the candidate genus.
+
+It measures how unlikely it is that the genus has the epithet by chance.
+The prefix only defines the set of possible genera. With all genera as
+that set, the same formula works when no genus letters are known.
+
+### Algorithm
+
+1. **Stem-only lookup.** `abbr_lookups` is keyed by first letter and
+   stem (`c-elegans`). Blind resolution needs an index on the stem
+   alone (or 26 key lookups per stem). This is a gnames change.
+2. **Candidates from rare epithets.** Common epithets (`alba`, `minor`)
+   belong to thousands of genera and are useless for finding
+   candidates. Take the K rarest stems of the run (lowest `keyGenera`)
+   and use the union of their genera as candidates.
+3. **Score candidates against all epithets** of the run with the
+   evidence formula. Common epithets add a little; large genera
+   (*Carex*) are already penalized by `genusSize`. The document's
+   TaxonStats can act as a prior for ties, like `DominantClass` in
+   `/abbr_names`.
+4. **Lists with several genera.** Greedy set cover: take the best genus,
+   remove the epithets it explains, repeat while evidence stays above a
+   threshold. In ordered lists, breaks in alphabetical order hint at
+   genus boundaries.
+5. **Output:** ranked genera per segment of the run, with the epithets
+   each one covers and its evidence. gnfinder decides what to accept.
+
+### What it adds
+
+- **Missed or unreadable genus headers,** including OCR errors in the
+  first letter (`B`/`R`, `C`/`G`), which neither pass of the shortcut
+  handles. The resolved genus is compared with a genus detected nearby
+  (fuzzy match, first letter included), or accepted on its own when the
+  evidence is strong.
+- **Lists without a header in the text:** table columns, or a genus
+  given on a previous page.
+- **Cross-check:** when the shortcut and blind resolution agree, the
+  result is very reliable.
+
+### Risks
+
+- **Significance.** Against all genera, chance matches are more likely.
+  Short runs of common epithets will fit some genus. Run gates must be
+  stricter than in the shortcut: require at least two rare epithets
+  (low `keyGenera`), not just two `InSpecies` hits.
+- **Query cost.** Stem-only lookups of common stems return large result
+  sets. Cap genera per stem, or skip stems above a `keyGenera` limit as
+  candidate sources (they can still be scored against).
+- Requests should be made only for runs that the shortcut did not
+  resolve, so the cost scales with failures, not with all lists.
+
+### Evaluation without new annotation
+
+Take binomials already verified in real documents, group them as they
+appear in lists, remove the genera and measure how often the resolver
+recovers them, by run length and epithet rarity. This gives the
+minimum-run thresholds and the K for candidate generation directly.
+
 ## Main risk
 
 Reading lowercase words as epithets is very error-prone in prose. The
@@ -327,11 +402,14 @@ dictionaries, verification, taxonomic profile and context.
 2. Implement the `/abbr_names` shortcut (lone epithet runs, gates,
    acceptance rule) behind an opt-in flag. Measure precision and recall
    on the annotated set, and decide whether the steps below are needed.
-3. Add line splitting based on token offsets and the original text.
-4. Implement region features, using the existing dictionaries, and train
+3. Prototype blind genus resolution offline on verified binomials with
+   genera removed. If recovery is good, add the stem-only index and
+   endpoint to gnames and use it for runs the shortcut did not resolve.
+4. Add line splitting based on token offsets and the original text.
+5. Implement region features, using the existing dictionaries, and train
    the region classifier. Measure it on its own.
-5. Implement the inverted-pair grammar (simpler, no state).
-6. Implement the genus-header grammar, including rank lines.
-7. Add verification and `InAmbigGenusSp` checks for reconstructed names.
-8. Design the output schema changes together with `PLAN_NGRAM.md`.
-9. Add the opt-in flag, tune thresholds, decide on enabling by default.
+6. Implement the inverted-pair grammar (simpler, no state).
+7. Implement the genus-header grammar, including rank lines.
+8. Add verification and `InAmbigGenusSp` checks for reconstructed names.
+9. Design the output schema changes together with `PLAN_NGRAM.md`.
+10. Add the opt-in flag, tune thresholds, decide on enabling by default.
