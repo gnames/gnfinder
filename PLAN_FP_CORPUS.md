@@ -737,6 +737,47 @@ the pair verifies (for an abbreviation, the epithet is known for a genus
 with that initial), the candidate is a capitalized epithet: `NAME`
 (`cap_epithet`) or left unlabeled.
 
+## Gold core, phase 1
+
+`fpcorpus gold` draws the balanced core from the gold-dev and gold-test
+corpus files: 1,600 snippets from gold-dev and 800 from gold-test, half
+labeled `NAME` and half `NOT_NAME` by the rules, in equal fifths of
+English, German, French, Latin and other languages (480 each). Within a
+side, `NAME` is split evenly between `verified`, `genus_prior` and
+`cap_epithet`; `NOT_NAME` is 3:3:2:2 between `freq_epithet`,
+`genus_prior`, `word_prior` and `author_slot`. A rule that runs short
+passes its share to the others of its side. At most 3 snippets per word
+and 4 per title group in each split. The rule labels only balance the
+draw: gold labels come from the protocol.
+
+Group D is thin outside English (gold-dev has 18 Latin and 33 French
+`author_slot` snippets over 10 and 25 titles), so the core holds 340
+group D snippets instead of 480.
+
+About 10% of snippets (250) are blind, chosen by a hash of the ID: the
+review page shows them without model labels.
+
+Pre-labels follow `gold/LABELING.md` (`guide-1`) of the corpus
+repository. Claude (Opus) and Sonnet labeled all 2,400 independently,
+without rule labels:
+
+| Label    | Claude | Sonnet |
+|----------|-------:|-------:|
+| NAME     |  1,209 |  1,252 |
+| NOT_NAME |  1,033 |  1,047 |
+| UNSURE   |    148 |     93 |
+| NAME_OCR |     10 |      8 |
+
+They agree on 2,301 (95.9%); 13 are opposite labels, the rest involve
+`UNSURE`. Outside the blind set, 163 snippets need full review and 1,987
+a quick confirmation. Most `UNSURE` are pre-Linnaean polynomials, nursery
+catalog names and an epithet followed by an ordinary word.
+
+The label history is append-only JSON Lines, one record per label:
+snippet ID, label, correction, labeler (model and guide version, or
+person), date, reason. Gold-dev labels are in `gold/labels.jsonl` next to
+the corpus, gold-test labels in the sealed store.
+
 ## Classifier-agnostic data
 
 The corpus, the evaluation sets and the labeling rules do not assume a
@@ -1118,7 +1159,9 @@ and `Serus` in a table, labeled an author slot.
    disagreements and 126 agreements (see "Rule audit, phase 1"). The fix
    for missed capitalized epithets is not decided.
 10. Build the balanced core of the gold set (see "Gold labeling
-    protocol").
+    protocol"). In progress: `fpcorpus gold` drew 2,400 snippets (see
+    "Gold core, phase 1"); Claude and Sonnet pre-labeled them blind; the
+    human review is under way.
 11. Run the current gnfinder on gold-dev and once on gold-test to get a
     baseline.
 12. Create the GitHub repository and the private gold-test store; write
