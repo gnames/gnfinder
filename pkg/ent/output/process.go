@@ -44,6 +44,7 @@ func TokensToOutput(
 			if name.Decision == token.Binomial || name.Decision == token.Trinomial {
 				genera[getGenus(name)] = struct{}{}
 			}
+			name.IsAbbrConfirmed = u.Features().IsAbbrConfirmed
 			names = append(names, name)
 		}
 	}

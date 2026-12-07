@@ -23,6 +23,7 @@ func TagTokens(ts []token.TokenSN, d *dict.Dictionary) {
 		token.SetIndices(nameTs, d)
 		exploreNameCandidate(nameTs, d)
 	}
+	confirmByAbbr(ts, d)
 }
 
 func exploreNameCandidate(ts []token.TokenSN, d *dict.Dictionary) bool {

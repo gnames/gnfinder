@@ -19,6 +19,10 @@ type Features struct {
 	// Such token cannot start a name.
 	IsCapEpithet bool
 
+	// IsAbbrConfirmed is true if a lone ambiguous genus is confirmed by a name
+	// with an abbreviated genus nearby: `Iris` by `I. germanica`.
+	IsAbbrConfirmed bool
+
 	// HasDash is true if token contains dash
 	HasDash bool
 

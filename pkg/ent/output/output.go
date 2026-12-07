@@ -187,6 +187,10 @@ type Name struct {
 	// Verification gives results of verification process of the name.
 	Verification *vlib.Name `json:"verification,omitempty"`
 
+	// IsAbbrConfirmed is true for a lone ambiguous genus that has a name with
+	// the same, but abbreviated genus nearby: `Iris` and `I. germanica`.
+	IsAbbrConfirmed bool `json:"-"`
+
 	// Fallback is the genus of a name with a capitalized epithet
 	// (`Galium Aparine`). It replaces the name if verification does not
 	// confirm it: the 'epithet' might be an author of the genus. It is nil for
@@ -281,10 +285,13 @@ func newOutput(
 	return o
 }
 
+// FilterNames removes ambiguous uninomials, unless their genus is in genera,
+// or they are confirmed by a name with an abbreviated genus.
 func FilterNames(names []Name, genera map[string]struct{}) []Name {
 	res := make([]Name, 0, len(names))
 	for i := range names {
-		if names[i].Decision == token.PossibleUninomial {
+		if names[i].Decision == token.PossibleUninomial &&
+			!names[i].IsAbbrConfirmed {
 			if _, ok := genera[names[i].Name]; !ok {
 				continue
 			}

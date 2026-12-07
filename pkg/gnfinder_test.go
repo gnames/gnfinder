@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"regexp"
+	"strings"
 	"testing"
 	"time"
 
@@ -824,4 +825,35 @@ func TestCapEpithetOutput(t *testing.T) {
 
 	o = gnf.Find("", "the Quercus alba, a tree")
 	assert.Nil(o.Names[0].Fallback)
+}
+
+// TestAbbrConfirmed checks that a lone ambiguous genus is kept when there is
+// a name with the same abbreviated genus nearby.
+func TestAbbrConfirmed(t *testing.T) {
+	far := strings.Repeat("word ", 150)
+	tests := []struct {
+		msg, text, genus string
+		num              int
+	}{
+		{"abbr after", "Iris in a heading. Later I. germanica, grows", "Iris", 1},
+		{"abbr before", "I. germanica, and other Iris, plants", "Iris", 1},
+		{"long abbr", "Iris in a heading. Later Ir. germanica, grows", "Iris", 1},
+		{"capitalized epithet", "Iris in a heading. Later I. GERMANICA, grows", "Iris", 1},
+		{"no abbr", "Iris in a heading.", "Iris", 0},
+		{"another initial", "Iris in a heading. Later G. germanica, grows", "Iris", 0},
+		{"unknown name", "Iris in a heading. Later I. saltator, grows", "Iris", 0},
+		{"far away", "Iris in a heading. " + far + "I. germanica, grows", "Iris", 0},
+		{"every occurrence", "Iris, then I. germanica, " + far + "Iris.", "Iris", 1},
+		{"person", "seen by M. Melo, and by Melo again", "Melo", 0},
+	}
+	gnf := genFinder(t)
+	for _, v := range tests {
+		var num int
+		for _, n := range gnf.Find("", v.text).Names {
+			if n.Name == v.genus {
+				num++
+			}
+		}
+		assert.Equal(t, v.num, num, v.msg)
+	}
 }

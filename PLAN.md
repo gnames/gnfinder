@@ -695,6 +695,31 @@ These can be done independently of the classifier work:
 
 ### Abbreviation rule
 
+**Status: implemented** (`pkg/ent/heuristic/abbr.go`), with changes to the
+plan below:
+
+- **Scope is 100 words, not the document.** The measurements below are for
+  single pages, but bhlindex gives whole books to gnfinder. In 200 books
+  (72,474 pages) the document scope adds 8,749 lone genera, 78% of them more
+  than 10,000 words away from the abbreviation, and mostly wrong: `Paris`,
+  `Carolina`, `Rhodora` (a journal). Within 100 words 183 are added, nearly
+  all of them names.
+- **Every occurrence is confirmed on its own.**
+- **The pair check is weaker than it was.** The dictionary now has
+  `Paris alba`, so `P. alba` near `Paris` confirms it.
+- **A capitalized epithet equal to the genus does not count:** `M. Melo` is a
+  person, not `Melo melo`.
+
+On gold-dev (snippet window) it adds 11 names and no false positives.
+
+**The binomial rule has the same problem in books.** In the same 200 books it
+keeps 41,219 lone genera; 24,637 of them are more than 10,000 words away from
+the binomial, and the most frequent are `La`, `Die`, `Les`, `All`. `La` is
+kept in a whole book because of one `La` + epithet pair. It needs a distance
+limit too. The gold set does not show it, because its baseline runs on pages.
+
+The original plan:
+
 An early fix for lone ambiguous genera that abbreviations need as hints
 (see step 5). It needs no detector and no training.
 

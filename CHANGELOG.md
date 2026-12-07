@@ -8,6 +8,9 @@
   ambiguous genus has to make a known name with the epithet.
 - Add: during verification, a name with a capitalized epithet that has no
   match is replaced by its genus (`Nepeta Bentham` -> `Nepeta`).
+- Add: keep a lone ambiguous genus (`Iris`) if a name with the same
+  abbreviated genus (`I. germanica`) is within 100 words, and the full name
+  (`Iris germanica`) is in the dictionaries.
 
 ## [v1.5.0] - 2026-11-10 Tue
 
