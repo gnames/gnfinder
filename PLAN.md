@@ -693,6 +693,51 @@ These can be done independently of the classifier work:
 - Optional: run verification automatically for ambiguous binomials. It is
   accurate but needs a network connection, so it stays opt-in.
 
+### Binomial rule
+
+**Status: implemented** (`pkg/ent/output/confirm.go`), the last rule of the
+table below. "Current" is the rule before the change.
+
+A lone ambiguous genus was kept if the document had a `Binomial` or
+`Trinomial` with that genus. Measured on whole books, the way bhlindex runs
+gnfinder: 200 train books (72,474 pages) and 200 dev books (79,311 pages).
+Occurrences are labeled by the lone-use prior of the word (`word_stats` in
+`PLAN_FP_CORPUS.md`), about 10% noisy; `mixed` and `rare` words are left out.
+
+**Cause.** Most wrong words are not confirmed by a name at all.
+`checkInfraspecies` turns a `PossibleBinomial` into a `Trinomial` when the
+third word is in the species dictionaries, so `Die plicae peritonei`,
+`La cuarta serie` and `Les plantes alpines` keep every `Die`, `La` and `Les`
+of a book.
+
+**Rules compared.** "Listed": genus + species is in `InAmbigGeneraSp`, or the
+trinomial has a rank. "Ratio": listed names of the genus / lone occurrences of
+the genus in the document. Genera confirmed by abbreviations are always kept.
+Shares are of what the current rule keeps.
+
+| Rule                                 | Names, train | Words, train | Names, dev | Words, dev |
+|--------------------------------------|-------------:|-------------:|-----------:|-----------:|
+| current                              |       12,956 |       16,211 |     15,273 |     12,015 |
+| distance < 1,000                     |          48% |         6.8% |        54% |      10.4% |
+| listed                               |          99% |        11.5% |        99% |      35.6% |
+| listed, distance < 1,000             |          48% |         0.6% |        54% |       2.1% |
+| listed, ratio >= 0.1                 |          90% |         1.5% |        92% |       3.6% |
+| listed, distance < 100 or ratio >= 0.1 |        90% |         1.5% |        93% |       3.8% |
+
+- **Distance is a poor criterion.** Real genera are often far from their
+  binomials (indices, lists, headings).
+- **Listed pairs are not enough.** The dictionary has `Golden king`,
+  `Indian frog`, `Black buck`, `Fungi which`, `Para para`. The ratio removes
+  them: 1 `Indian frog` for 904 `Indian`.
+- **Recommended: the last rule.** In hand-read samples from the dev books
+  about 58 of 60 kept occurrences were names, 38 of 40 of those more than
+  10,000 words away from the binomial, and 3 of 50 dropped ones.
+- **Cost:** genera used mostly alone (`Volvox`, `Hydra`, `Spirogyra`,
+  `Magnolia` bogs). These are cases for the context model.
+- On gold-dev snippets the implemented rule drops 2 false positives and 2
+  names, both pre-Linnaean phrases (`Hypnum furculis proliferis`,
+  `Smilax afpera noftra`).
+
 ### Abbreviation rule
 
 **Status: implemented** (`pkg/ent/heuristic/abbr.go`), with changes to the
@@ -712,11 +757,7 @@ plan below:
 
 On gold-dev (snippet window) it adds 11 names and no false positives.
 
-**The binomial rule has the same problem in books.** In the same 200 books it
-keeps 41,219 lone genera; 24,637 of them are more than 10,000 words away from
-the binomial, and the most frequent are `La`, `Die`, `Les`, `All`. `La` is
-kept in a whole book because of one `La` + epithet pair. It needs a distance
-limit too. The gold set does not show it, because its baseline runs on pages.
+The binomial rule has a larger problem in books, see "Binomial rule".
 
 The original plan:
 

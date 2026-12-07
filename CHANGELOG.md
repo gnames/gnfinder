@@ -11,6 +11,12 @@
 - Add: keep a lone ambiguous genus (`Iris`) if a name with the same
   abbreviated genus (`I. germanica`) is within 100 words, and the full name
   (`Iris germanica`) is in the dictionaries.
+- Change: a lone ambiguous genus is kept because of a name with the same
+  genus only if that name is in the dictionaries or has a rank, and is within
+  100 words, or there is at least one such name per 10 lone occurrences of
+  the genus. Before, one phrase like `Die plicae peritonei` kept every `Die`
+  of a book.
+- Change: `output.FilterNames` takes only names.
 
 ## [v1.5.0] - 2026-11-10 Tue
 

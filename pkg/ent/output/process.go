@@ -23,7 +23,8 @@ func TokensToOutput(
 	version string,
 	cfg config.Config) Output {
 	var names []Name
-	genera := make(map[string]struct{})
+	// indices are positions of the names in tokens
+	var indices []int
 	for i := range ts {
 		u := ts[i]
 		if u.Decision() == token.NotName {
@@ -41,14 +42,12 @@ func TokensToOutput(
 				getTokensAround(ts, i, fallback, cfg.TokensAround)
 				name.Fallback = fallback
 			}
-			if name.Decision == token.Binomial || name.Decision == token.Trinomial {
-				genera[getGenus(name)] = struct{}{}
-			}
-			name.IsAbbrConfirmed = u.Features().IsAbbrConfirmed
 			names = append(names, name)
+			indices = append(indices, i)
 		}
 	}
-	out := newOutput(names, genera, ts, version, cfg)
+	confirmGenera(names, indices, ts)
+	out := newOutput(names, ts, version, cfg)
 	return out
 }
 
@@ -72,14 +71,6 @@ func genusFallback(
 	res.OddsDetails = maps.Clone(res.OddsDetails)
 	res.Odds = calculateOdds(res.OddsDetails)
 	return &res
-}
-
-func getGenus(name Name) string {
-	words := strings.SplitN(name.Name, " ", 2)
-	if len(words) > 1 {
-		return words[0]
-	}
-	return ""
 }
 
 func calculateOdds(det boutput.OddsDetails) float64 {

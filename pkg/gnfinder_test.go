@@ -857,3 +857,36 @@ func TestAbbrConfirmed(t *testing.T) {
 		assert.Equal(t, v.num, num, v.msg)
 	}
 }
+
+// TestBinomialConfirmed checks when a lone ambiguous genus is kept because of
+// other names with the same genus.
+func TestBinomialConfirmed(t *testing.T) {
+	far := strings.Repeat("word ", 150)
+	lone := func(word string, num int) string {
+		return strings.Repeat(word+", then ", num)
+	}
+	tests := []struct {
+		msg, text, genus string
+		num              int
+	}{
+		{"known name", "Iris germanica, and then Iris, again", "Iris", 1},
+		{"capitalized epithet", "Iris Germanica, and then Iris, again", "Iris", 1},
+		{"far, good ratio", "Iris germanica, " + far + lone("Iris", 10), "Iris", 10},
+		{"far, bad ratio", "Iris germanica, " + far + lone("Iris", 11), "Iris", 0},
+		{"near, bad ratio", lone("Iris", 20) + far + "Iris, with Iris germanica, " +
+			far, "Iris", 1},
+		{"German phrase", "Die plicae peritonei sind. Die, und", "Die", 0},
+		{"Spanish phrase", "La cuarta serie es. La, y", "La", 0},
+		{"rank", "America longissima var. longissima, and America, too", "America", 1},
+	}
+	gnf := genFinder(t)
+	for _, v := range tests {
+		var num int
+		for _, n := range gnf.Find("", v.text).Names {
+			if n.Name == v.genus {
+				num++
+			}
+		}
+		assert.Equal(t, v.num, num, v.msg)
+	}
+}

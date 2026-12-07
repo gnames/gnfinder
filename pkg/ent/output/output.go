@@ -187,9 +187,10 @@ type Name struct {
 	// Verification gives results of verification process of the name.
 	Verification *vlib.Name `json:"verification,omitempty"`
 
-	// IsAbbrConfirmed is true for a lone ambiguous genus that has a name with
-	// the same, but abbreviated genus nearby: `Iris` and `I. germanica`.
-	IsAbbrConfirmed bool `json:"-"`
+	// IsConfirmed is true for a lone ambiguous genus (`Iris`) that is likely a
+	// name, because the text has other names of the same genus
+	// (`Iris germanica`, `I. germanica`).
+	IsConfirmed bool `json:"-"`
 
 	// Fallback is the genus of a name with a capitalized epithet
 	// (`Galium Aparine`). It replaces the name if verification does not
@@ -244,7 +245,6 @@ func setOddsLog10(name *Name) {
 // newOutput is a constructor for Output type.
 func newOutput(
 	names []Name,
-	genera map[string]struct{},
 	ts []token.TokenSN,
 	version string,
 	cfg config.Config,
@@ -273,7 +273,7 @@ func newOutput(
 		TotalNames:          len(names),
 	}
 	if !cfg.WithAmbiguousNames {
-		names = FilterNames(names, genera)
+		names = FilterNames(names)
 	}
 
 	if !cfg.WithBayesOddsDetails || cfg.WithOddsAdjustment {
@@ -285,16 +285,14 @@ func newOutput(
 	return o
 }
 
-// FilterNames removes ambiguous uninomials, unless their genus is in genera,
-// or they are confirmed by a name with an abbreviated genus.
-func FilterNames(names []Name, genera map[string]struct{}) []Name {
+// FilterNames removes ambiguous uninomials that are not confirmed by other
+// names of the text.
+func FilterNames(names []Name) []Name {
 	res := make([]Name, 0, len(names))
 	for i := range names {
 		if names[i].Decision == token.PossibleUninomial &&
-			!names[i].IsAbbrConfirmed {
-			if _, ok := genera[names[i].Name]; !ok {
-				continue
-			}
+			!names[i].IsConfirmed {
+			continue
 		}
 		res = append(res, names[i])
 	}
