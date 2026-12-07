@@ -1178,6 +1178,38 @@ GitHub and Hugging Face serve different needs; both are used.
 Sizes: the training corpus is about 150 MB as JSON Lines, about 40 MB as
 compressed Parquet. Both platforms handle this easily.
 
+### Storage, phase 1
+
+Decided 2026-12-07:
+
+- The data is about name use in BHL rather than about gnfinder, so the
+  repositories are named after bhlindex:
+  - `gnames/bhlindex-test-data`: gold-dev core, its label history, the
+    labeling guide, gold-dev baseline reports, manifest. Private for now;
+    it can go public as it is, after a license decision for items in
+    copyright or of unknown license.
+  - `gnames/bhlindex-test-data-sealed`: gold-test core and label
+    history, aggregate gold-test reports, `gold-test-log.md`, manifest.
+    Kept apart from the start, so that publishing the first repository
+    never needs a history rewrite. Every file carries a canary string;
+    every JSON Lines record has it in a `canary` field, which appended
+    records must keep.
+- The code stays in the local `gnfinder-corpus` repository for now.
+- Hugging Face is postponed, and with it the license decision for a
+  public release.
+- `fpcorpus manifest` writes `manifest.json`: names dump checksum, BHL
+  metadata dump, OCR export date and directory layout, checksums of
+  gndict `in-ambig/*.csv`, gnfinder, gndict and gnfinder-corpus
+  versions, split salt, and per file checksum and counts (snippets by
+  split, group and rule label; labels by labeler and latest label).
+- Later BHL OCR exports use a different directory layout, so page
+  reading (`fpcorpus extract`, the whole-page baseline) works only with
+  the 2025-02 export. Stored snippet text keeps the gold set usable
+  without it; regenerating the corpus from a new export needs a new page
+  reader, and new OCR will shift offsets.
+- The working copies stay in `fpcorpus-out` and `fpcorpus-sealed`; the
+  repositories hold release copies, checked by the manifest.
+
 ### Licenses
 
 Most BHL items are in the public domain, but some are in copyright and
@@ -1294,7 +1326,9 @@ and `Serus` in a table, labeled an author slot.
     1").
 12. Create the GitHub repository and the private gold-test store; write
     the first manifest. Publish the phase 1 `train`, `dev` and `gold-dev`
-    splits on Hugging Face if licenses allow.
+    splits on Hugging Face if licenses allow. In progress (see "Storage,
+    phase 1"): both repositories are prepared locally; Hugging Face is
+    postponed.
 
 The output of phase 1 is enough to start steps 2 and 3 of `PLAN.md`.
 
