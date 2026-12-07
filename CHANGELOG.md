@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- Add: find names with capitalized (`Galium Aparine`), all-caps
+  (`QUERCUS ALBA`) and mixed-case (`Quercus AlBA`) specific epithets. The
+  genus has to start with a capital letter and be in the dictionaries; an
+  ambiguous genus has to make a known name with the epithet.
+- Add: during verification, a name with a capitalized epithet that has no
+  match is replaced by its genus (`Nepeta Bentham` -> `Nepeta`).
+
 ## [v1.5.0] - 2026-11-10 Tue
 
 - Change: all CSV dictionaries are combined into one embedded `dict.bin`

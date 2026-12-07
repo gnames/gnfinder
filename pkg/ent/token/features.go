@@ -14,6 +14,11 @@ type Features struct {
 	// IsCapitalized is true if the first rune that is letter, is capitalized.
 	IsCapitalized bool
 
+	// IsCapEpithet is true if a capitalized token is a specific epithet of the
+	// preceding genus: `Aparine` in `Galium Aparine`, `ALBA` in `QUERCUS ALBA`.
+	// Such token cannot start a name.
+	IsCapEpithet bool
+
 	// HasDash is true if token contains dash
 	HasDash bool
 
@@ -30,8 +35,7 @@ type Features struct {
 	PotentialBinomialGenus bool
 
 	// StartsWithLetter feature: the token has necessary qualities to be a start
-	// of a binomial species. It assumes to be low-case and be two letters or
-	// more.
+	// of a binomial species. It assumes to be two letters or more.
 	StartsWithLetter bool
 
 	// EndsWithLetter feature: the token has necessary quality to be a species

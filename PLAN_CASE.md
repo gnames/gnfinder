@@ -24,6 +24,32 @@ it, evidence has to come from elsewhere.
 The approach is to treat each case as a separate mode with its own
 evidence requirements, not to loosen the epithet rule in general.
 
+## Status
+
+Capitalized, all-caps and mixed-case specific epithets (Cases 1 and 3, and
+most of Case 2) are implemented in `pkg/ent/token/epithet.go` with one rule,
+on by default. It relies on verification after name-finding, in gnfinder or
+downstream (bhlindex):
+
+- The genus starts with a capital letter and is not abbreviated.
+- Unambiguous genus: the epithet is in `InSpecies` or `InAmbigSpecies`, and
+  does not look like an author (`Peters, 1861`, `Jordan &`, `Benth.`).
+- Ambiguous genus: the pair is in `InAmbigGeneraSp`. Of 1,415 unlisted pairs
+  on 3,000 random BHL pages only 63 verified, mostly wrong fuzzy matches.
+- If gnfinder verifies names itself, an unconfirmed pair is replaced by its
+  genus. Downstream verification has no such fallback.
+
+Verified results on gold-dev, snippet window (`PLAN_FP_CORPUS.md`):
+
+| Version | TP  | FP | FN  | TN  | Precision | Recall |
+|---------|----:|---:|----:|----:|----------:|-------:|
+| v1.5.0  | 331 | 16 | 520 | 726 |     95.4% |  38.9% |
+| new     | 576 | 22 | 275 | 720 |     96.3% |  67.7% |
+
+Not done: capitalized infraspecific epithets (`SYRINGA VULGARIS ALBA`),
+abbreviated genera (`Q. ALBA`), cultivars, output flags. The sections below
+are the original plan.
+
 ## Current behaviour
 
 - **All-caps genus.** `normalize` (`pkg/ent/token/token.go`) lowercases

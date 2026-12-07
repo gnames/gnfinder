@@ -121,3 +121,62 @@ func TestVerifyAbbrError(t *testing.T) {
 	assert.NotNil(o.Names[1].Verification)
 	assert.Zero(o.AbbrExpandedNum)
 }
+
+func TestVerifyFallback(t *testing.T) {
+	capName := func(name, genus string) output.Name {
+		return output.Name{Name: name, Cardinality: 2,
+			Fallback: &output.Name{Name: genus, Cardinality: 1}}
+	}
+	assert := assert.New(t)
+	o := output.Output{Names: []output.Name{
+		capName("Quercus alba", "Quercus"),
+		capName("Pinus strobbus", "Pinus"),
+		capName("Nepeta bentham", "Nepeta"),
+		{Name: "Carex benth", Cardinality: 2},
+	}}
+	vf := &fakeVerifier{matches: map[string]vlib.MatchTypeValue{
+		"Quercus alba":   vlib.Exact,
+		"Pinus strobbus": vlib.Fuzzy,
+		"Nepeta bentham": vlib.PartialExact,
+		"Nepeta":         vlib.Exact,
+		"Carex benth":    vlib.PartialExact,
+	}}
+
+	verify(&o, vf, nil)
+
+	// only the genus of the rejected name needs verification
+	assert.Len(vf.calls, 2)
+	assert.Equal([]string{"Nepeta"}, vf.calls[1])
+
+	names := []string{"Quercus alba", "Pinus strobbus", "Nepeta", "Carex benth"}
+	for i, v := range names {
+		assert.Equal(v, o.Names[i].Name)
+		assert.NotNil(o.Names[i].Verification, v)
+	}
+	assert.Equal(1, o.Names[2].Cardinality)
+	assert.Equal(vlib.Exact, o.Names[2].Verification.MatchType)
+}
+
+func TestIsCapConfirmed(t *testing.T) {
+	res := func(card int) *vlib.ResultData {
+		return &vlib.ResultData{MatchedCardinality: card}
+	}
+	tests := []struct {
+		msg  string
+		name vlib.Name
+		res  bool
+	}{
+		{"exact", vlib.Name{MatchType: vlib.Exact, BestResult: res(2)}, true},
+		{"fuzzy", vlib.Name{MatchType: vlib.Fuzzy, BestResult: res(2)}, true},
+		{"genus", vlib.Name{MatchType: vlib.Exact, BestResult: res(1)}, false},
+		{"genus, all matches", vlib.Name{MatchType: vlib.Exact,
+			Results: []*vlib.ResultData{res(1)}}, false},
+		{"partial", vlib.Name{MatchType: vlib.PartialExact, BestResult: res(1)}, false},
+		{"trinomial to species", vlib.Name{MatchType: vlib.PartialExact,
+			BestResult: res(2)}, true},
+		{"no match", vlib.Name{}, false},
+	}
+	for _, v := range tests {
+		assert.Equal(t, v.res, isCapConfirmed(v.name), v.msg)
+	}
+}

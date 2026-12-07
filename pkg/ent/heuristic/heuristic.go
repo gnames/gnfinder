@@ -16,7 +16,7 @@ func TagTokens(ts []token.TokenSN, d *dict.Dictionary) {
 
 	for i := range ts {
 
-		if !ts[i].Features().IsCapitalized {
+		if !ts[i].Features().IsCapitalized || ts[i].Features().IsCapEpithet {
 			continue
 		}
 		nameTs := ts[i:token.UpperIndex(i, l)]
@@ -67,7 +67,7 @@ func exploreNameCandidate(ts []token.TokenSN, d *dict.Dictionary) bool {
 }
 
 func checkAsSpecies(t token.TokenSN) bool {
-	if !t.Features().IsCapitalized &&
+	if (!t.Features().IsCapitalized || t.Features().IsCapEpithet) &&
 		(t.Features().SpeciesDict == dict.InSpecies ||
 			t.Features().SpeciesDict == dict.InAmbigSpecies) {
 		return true

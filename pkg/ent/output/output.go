@@ -186,6 +186,12 @@ type Name struct {
 
 	// Verification gives results of verification process of the name.
 	Verification *vlib.Name `json:"verification,omitempty"`
+
+	// Fallback is the genus of a name with a capitalized epithet
+	// (`Galium Aparine`). It replaces the name if verification does not
+	// confirm it: the 'epithet' might be an author of the genus. It is nil for
+	// other names.
+	Fallback *Name `json:"-"`
 }
 
 func postprocessNames(
@@ -202,19 +208,33 @@ func postprocessNames(
 		prior = float64(lenNames) / float64(candidates-lenNames)
 	}
 	for i := range names {
-		det := names[i].OddsDetails
-		if len(det) == 0 {
-			continue
-		}
-		if prior > 0 && cfg.WithOddsAdjustment {
-			names[i].OddsDetails["priorOdds=true"] = prior
-			names[i].Odds = calculateOdds(names[i].OddsDetails)
-		}
-
-		if !cfg.WithBayesOddsDetails {
-			names[i].OddsDetails = nil
+		postprocessOdds(&names[i], prior, cfg)
+		if names[i].Fallback != nil {
+			postprocessOdds(names[i].Fallback, prior, cfg)
 		}
 	}
+}
+
+func postprocessOdds(name *Name, prior float64, cfg config.Config) {
+	if len(name.OddsDetails) == 0 {
+		return
+	}
+	if prior > 0 && cfg.WithOddsAdjustment {
+		name.OddsDetails["priorOdds=true"] = prior
+		name.Odds = calculateOdds(name.OddsDetails)
+	}
+
+	if !cfg.WithBayesOddsDetails {
+		name.OddsDetails = nil
+	}
+}
+
+func setOddsLog10(name *Name) {
+	lg := math.Log10(name.Odds)
+	if math.IsInf(lg, 0) {
+		lg = 0
+	}
+	name.OddsLog10 = lg
 }
 
 // newOutput is a constructor for Output type.
@@ -226,11 +246,10 @@ func newOutput(
 	cfg config.Config,
 ) Output {
 	for i := range names {
-		lg := math.Log10(names[i].Odds)
-		if math.IsInf(lg, 0) {
-			lg = 0
+		setOddsLog10(&names[i])
+		if names[i].Fallback != nil {
+			setOddsLog10(names[i].Fallback)
 		}
-		names[i].OddsLog10 = lg
 	}
 	meta := Meta{
 		Date:                time.Now(),

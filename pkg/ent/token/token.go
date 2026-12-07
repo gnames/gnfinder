@@ -5,6 +5,7 @@
 package token
 
 import (
+	"strings"
 	"unicode"
 
 	"github.com/gnames/bayes/ent/feature"
@@ -108,11 +109,9 @@ func (t *tokenSN) ProcessToken() {
 		if f.Abbr {
 			res = append(res, rune('.'))
 		}
-	} else {
-		// makes it impossible to have capitalized species
-		f.setStartsWithLetter(start, end)
-		f.setEndsWithLetter(t.Raw(), start, end)
 	}
+	f.setStartsWithLetter(start, end)
+	f.setEndsWithLetter(t.Raw(), start, end)
 
 	t.SetCleaned(string(res))
 }
@@ -161,31 +160,26 @@ func SetIndices(ts []TokenSN, d *dict.Dictionary) {
 		return
 	}
 
-	if l == 2 {
-		sp := ts[1]
-		spF := sp.Features()
-		if !spF.StartsWithLetter || spF.IsCapitalized || len(sp.Cleaned()) < 3 {
-			return
-		}
-		u.Indices().Species = 1
-		spF.SetSpeciesDict(sp.Cleaned(), d)
-		return
-	}
-
 	spF := ts[1].Features()
 	iSp := 1
-	if spF.HasStartParens && spF.HasEndParens {
+	if l > 2 && spF.HasStartParens && spF.HasEndParens {
 		iSp = 2
 	}
 	sp := ts[iSp]
 	spF = sp.Features()
-	if !spF.StartsWithLetter ||
-		spF.IsCapitalized || len(sp.Cleaned()) < 3 {
+	if !spF.StartsWithLetter || len(sp.Cleaned()) < 3 {
 		return
+	}
+	if spF.IsCapitalized {
+		if !isCapEpithet(ts, iSp, d) {
+			return
+		}
+		spF.IsCapEpithet = true
+		sp.SetCleaned(strings.ToLower(sp.Cleaned()))
 	}
 
 	u.Indices().Species = iSp
-	sp.Features().SetSpeciesDict(sp.Cleaned(), d)
+	spF.SetSpeciesDict(sp.Cleaned(), d)
 
 	if !sp.Features().EndsWithLetter || l == iSp+1 {
 		return

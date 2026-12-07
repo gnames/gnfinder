@@ -3,6 +3,7 @@ package output
 import (
 	"cmp"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -10,6 +11,7 @@ import (
 	boutput "github.com/gnames/bayes/ent/output"
 	"github.com/gnames/gnfinder/pkg/config"
 	"github.com/gnames/gnfinder/pkg/ent/token"
+	"github.com/gnames/gnfinder/pkg/io/dict"
 	vlib "github.com/gnames/gnlib/ent/verifier"
 	"github.com/gnames/gnstats/ent/stats"
 )
@@ -27,11 +29,18 @@ func TokensToOutput(
 		if u.Decision() == token.NotName {
 			continue
 		}
-		name := tokensToName(ts[i:token.UpperIndex(i, len(ts))], text, cfg)
+		nameTs := ts[i:token.UpperIndex(i, len(ts))]
+		// has to run before tokensToName, which merges odds of all name parts
+		fallback := genusFallback(nameTs, text, cfg)
+		name := tokensToName(nameTs, text, cfg)
 		name.Odds = calculateOdds(name.OddsDetails)
 		if name.Odds == 0.0 || name.Odds > 1.0 ||
 			name.Decision == token.PossibleUninomial {
 			getTokensAround(ts, i, &name, cfg.TokensAround)
+			if fallback != nil {
+				getTokensAround(ts, i, fallback, cfg.TokensAround)
+				name.Fallback = fallback
+			}
 			if name.Decision == token.Binomial || name.Decision == token.Trinomial {
 				genera[getGenus(name)] = struct{}{}
 			}
@@ -40,6 +49,28 @@ func TokensToOutput(
 	}
 	out := newOutput(names, genera, ts, version, cfg)
 	return out
+}
+
+// genusFallback returns the genus of a name with a capitalized epithet as a
+// separate name, or nil for other names. Ambiguous genera have no fallback:
+// they are not reliable as names on their own.
+func genusFallback(
+	ts []token.TokenSN,
+	text []rune,
+	cfg config.Config,
+) *Name {
+	g := ts[0]
+	if g.Decision().Cardinality() < 2 ||
+		g.Features().UninomialDict != dict.InGenus ||
+		!ts[g.Indices().Species].Features().IsCapEpithet {
+		return nil
+	}
+	res := uninomialName(g, text, cfg)
+	res.Decision = token.Uninomial
+	res.Cardinality = res.Decision.Cardinality()
+	res.OddsDetails = maps.Clone(res.OddsDetails)
+	res.Odds = calculateOdds(res.OddsDetails)
+	return &res
 }
 
 func getGenus(name Name) string {

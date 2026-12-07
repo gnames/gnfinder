@@ -23,7 +23,7 @@ func TagTokens(
 ) {
 	for i := range ts {
 		t := ts[i]
-		if !t.Features().IsCapitalized ||
+		if !t.Features().IsCapitalized || t.Features().IsCapEpithet ||
 			t.Features().UninomialDict == dict.NotInUninomial {
 			continue
 		}

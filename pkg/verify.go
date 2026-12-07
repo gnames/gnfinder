@@ -3,6 +3,7 @@ package gnfinder
 import (
 	"context"
 	"log/slog"
+	"maps"
 	"strconv"
 	"time"
 
@@ -18,9 +19,11 @@ import (
 //
 //  1. All names are verified; verification gives taxonomic statistics
 //     of the text.
-//  2. gnabbr finds genera of abbreviated names, using full names of the
+//  2. Names with a capitalized epithet (`Nepeta Bentham`) that are not
+//     confirmed are replaced by their genus.
+//  3. gnabbr finds genera of abbreviated names, using full names of the
 //     text as hints and the statistics.
-//  3. Expanded names (`Carex nigra`) are verified. An expansion is kept
+//  4. Expanded names (`Carex nigra`) are verified. An expansion is kept
 //     only if it has an exact or fuzzy match; otherwise the name stays
 //     as it was.
 //
@@ -28,6 +31,7 @@ import (
 // unique ones yet: gnabbr groups names by their positions.
 func verify(o *output.Output, vf verifier.Verifier, ga gnabbr.GNabbr) {
 	verified, st, dur := vf.Verify(o.UniqueNameStrings())
+	dur += fallbackToGenus(o, vf, verified)
 	o.MergeVerification(verified, st, dur)
 	if ga == nil || len(o.Names) == 0 {
 		return
@@ -90,6 +94,53 @@ func verify(o *output.Output, vf verifier.Verifier, ga gnabbr.GNabbr) {
 		o.AbbrExpandedNum++
 	}
 	o.NameVerifSec += float32(time.Since(start).Seconds())
+}
+
+// fallbackToGenus replaces names with a capitalized epithet by their genus,
+// if verification did not confirm them. Results for the genera are added to
+// verified. It returns the time spent on additional verification.
+func fallbackToGenus(
+	o *output.Output,
+	vf verifier.Verifier,
+	verified map[string]vlib.Name,
+) float32 {
+	var newNames []string
+	for i := range o.Names {
+		fb := o.Names[i].Fallback
+		if fb == nil {
+			continue
+		}
+		v, ok := verified[o.Names[i].Name]
+		// without an answer from the verifier there is no reason to reject
+		if !ok || v.Error != "" || isCapConfirmed(v) {
+			continue
+		}
+		o.Names[i] = *fb
+		if _, ok := verified[fb.Name]; !ok {
+			newNames = append(newNames, fb.Name)
+		}
+	}
+	if len(newNames) == 0 {
+		return 0
+	}
+	res, _, dur := vf.Verify(newNames)
+	maps.Copy(verified, res)
+	return dur
+}
+
+// isCapConfirmed is true when verification supports a name with a
+// capitalized epithet: the matched name has to include the epithet. An exact
+// match can be a match to the genus only (`Dendrobium hybrid`), it does not
+// confirm the name. A partial match of a trinomial to its species does.
+func isCapConfirmed(v vlib.Name) bool {
+	res := v.BestResult
+	if res == nil && len(v.Results) > 0 {
+		res = v.Results[0]
+	}
+	if res == nil {
+		return isConfirmed(v)
+	}
+	return res.MatchedCardinality > 1
 }
 
 // isConfirmed is true when verification supports an expanded name. A

@@ -61,6 +61,8 @@ as a [RESTful API][apidoc].
   algorithm for the language. English and German languages are currently
   supported.
 * Uses complementary heuristic and natural language processing algorithms.
+* Finds names with capitalized, all-caps and mixed-case specific epithets
+  (`Galium Aparine`, `QUERCUS ALBA`), common in old texts, headings and OCR.
 * Optionally verifies found names against multiple biodiversity databases using
   [gnindex] service.
 * During verification, reconciles names with abbreviated genera

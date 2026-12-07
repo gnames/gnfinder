@@ -761,3 +761,67 @@ inches the first year,Pardosa moesta Banks, 1892`
 	// Output:
 	// Name: Mytilus edulis, start: 13, end: 29
 }
+
+// TestCapEpithet checks names with capitalized, all-caps and mixed-case
+// epithets.
+func TestCapEpithet(t *testing.T) {
+	tests := []struct {
+		msg, text string
+		names     []string
+	}{
+		{"capitalized", "in Galium Aparine, found", []string{"Galium aparine"}},
+		{"all caps", "the QUERCUS ALBA, a tree", []string{"Quercus alba"}},
+		{"caps epithet", "the Quercus ALBA, a tree", []string{"Quercus alba"}},
+		{"caps genus", "the QUERCUS Alba, a tree", []string{"Quercus alba"}},
+		{"caps genus, low-case", "the QUERCUS alba, a tree", []string{"Quercus alba"}},
+		{"mixed", "the Quercus AlBa, a tree", []string{"Quercus alba"}},
+		{"mixed, low-case start", "the Quercus aLBA, a tree", []string{"Quercus alba"}},
+		{"mixed genus", "the QuERCUS ALbA, a tree", []string{"Quercus alba"}},
+		{"low-case genus", "the qUERCUS ALBA, a tree", nil},
+		{"ambiguous genus, known name", "an Iris Germanica, here", []string{"Iris germanica"}},
+		{"trinomial", "a Centaurea Jacea var. angustifolia here",
+			[]string{"Centaurea jacea var. angustifolia"}},
+		{"end of text", "Galium Aparine", []string{"Galium aparine"}},
+		{"place", "visited Santa Cruz and Rio Grande today", nil},
+		{"person", "wrote to Asa Gray today", nil},
+		{"author, year", "Genus Diplocentrus Peters, 1861", []string{"Diplocentrus"}},
+		{"authors", "the Fowleria Jordan & Evermann", []string{"Fowleria"}},
+		{"abbreviated author", "the Nepeta Benth. is", []string{"Nepeta"}},
+		{"genera list", "Arceuthobium\nArctium\n", []string{"Arceuthobium", "Arctium"}},
+		{"next name", "Carex Pardosa moesta", []string{"Carex", "Pardosa moesta"}},
+		{"new species", "MEMECYLON STENOPHYLLUM sp. nov.",
+			[]string{"Memecylon stenophyllum"}},
+		{"family", "Ranunculaceae Thalictrum", []string{"Ranunculaceae", "Thalictrum"}},
+		{"Gattung", "bei der Gattung Pinus sind", []string{"Gattung", "Pinus"}},
+	}
+	for _, bayes := range []bool{true, false} {
+		gnf := genFinder(t).ChangeConfig(config.OptWithBayes(bayes))
+		for _, v := range tests {
+			var names []string
+			for _, n := range gnf.Find("", v.text).Names {
+				names = append(names, n.Name)
+			}
+			assert.Equal(t, v.names, names, "%s, bayes %v", v.msg, bayes)
+		}
+	}
+}
+
+func TestCapEpithetOutput(t *testing.T) {
+	assert := assert.New(t)
+	gnf := genFinder(t)
+	o := gnf.Find("", "the QUERCUS ALBA, a tree")
+	assert.Len(o.Names, 1)
+	n := o.Names[0]
+	assert.Equal("QUERCUS ALBA,", n.Verbatim)
+	assert.Equal(2, n.Cardinality)
+	assert.Equal(4, n.OffsetStart)
+	assert.Equal(17, n.OffsetEnd)
+	assert.NotNil(n.Fallback)
+	assert.Equal("Quercus", n.Fallback.Name)
+	assert.Equal("QUERCUS", n.Fallback.Verbatim)
+	assert.Equal(1, n.Fallback.Cardinality)
+	assert.Equal(11, n.Fallback.OffsetEnd)
+
+	o = gnf.Find("", "the Quercus alba, a tree")
+	assert.Nil(o.Names[0].Fallback)
+}
