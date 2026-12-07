@@ -782,8 +782,8 @@ One person reviewed all 2,400 snippets (2026-11-17 to 2026-12-07):
 
 | Split     | NAME | NAME_OCR | NOT_NAME | UNRESOLVABLE |
 |-----------|-----:|---------:|---------:|-------------:|
-| gold-dev  |  808 |       42 |      743 |            7 |
-| gold-test |  406 |       21 |      365 |            8 |
+| gold-dev  |  809 |       42 |      742 |            7 |
+| gold-test |  409 |       21 |      363 |            7 |
 
 The person labeled pre-Linnaean names and polynomials `NAME` when used
 as a name of a taxon: many point to the same species as later Linnaean
@@ -794,36 +794,38 @@ should say `NAME`.
 Three snippets were saved with a note but no label, and one `NAME_OCR`
 without a correction; their labels come from the notes.
 
-- **Quick confirmation.** The person changed 54 of 1,972 agreed labels:
+- **Quick confirmation.** The person changed 49 of 1,972 agreed labels:
   42 `NAME` to `NAME_OCR` (the name is right, the text has OCR damage
-  nearby), 12 between `NAME`, `NOT_NAME` and `UNRESOLVABLE` (0.6%). Of
+  nearby), 7 between `NAME`, `NOT_NAME` and `UNRESOLVABLE` (0.4%). Of
   the 15 agreed names sent to full review by GN verifier, 13 stayed
   `NAME`.
 - **Full review.** On 170 resolved snippets, Claude matched the person on
   30 and was `UNSURE` on 133; Sonnet matched on 74 and was `UNSURE` on
   78.
 - **Blind check.** On 236 blind snippets where both models gave the same
-  sure label, the person disagreed on 10 (4.2%), against 0.6% when the
-  labels were shown (one-sided Fisher p = 3e-5). Either the shown labels
-  anchored the review, or blind labeling makes more slips; several blind
-  disagreements look like slips (a person as `NAME`, an epithet in a list
-  as `NOT_NAME`). The agreed-and-confirmed labels may hold a few percent
-  of errors.
+  sure label, the person first disagreed on 10 (4.2%), against 0.6% when
+  the labels were shown (one-sided Fisher p = 3e-5). Claude listed 12
+  person labels (blind and shown) that differed from both models where
+  the text favored the models; on a second look the person changed all
+  12 (2026-12-07). After that, blind disagreement is 3 of 236 (1.3%)
+  against 0.4% shown (p = 0.08). Most of the gap was slips in blind
+  labeling, not anchoring, but only disagreements were rechecked, so
+  shown labels the person accepted wrongly would not have been found.
 
-Rule labels against the person (`NAME_OCR` counts as `NAME`, 15
-`UNRESOLVABLE` left out):
+Rule labels against the person after the recheck (`NAME_OCR` counts as
+`NAME`, 14 `UNRESOLVABLE` left out):
 
 | Rule label             | Snippets | Wrong | Error |
 |------------------------|---------:|------:|------:|
 | NAME, verified         |      405 |     9 |  2.2% |
-| NAME, cap_epithet      |      393 |    15 |  3.8% |
-| NAME, genus_prior      |      397 |    49 | 12.3% |
+| NAME, cap_epithet      |      394 |    15 |  3.8% |
+| NAME, genus_prior      |      397 |    43 | 10.8% |
 | NOT_NAME, author_slot  |      136 |     3 |  2.2% |
 | NOT_NAME, word_prior   |      203 |     8 |  3.9% |
-| NOT_NAME, freq_epithet |      426 |    38 |  8.9% |
-| NOT_NAME, genus_prior  |      425 |   106 | 24.9% |
+| NOT_NAME, freq_epithet |      426 |    36 |  8.5% |
+| NOT_NAME, genus_prior  |      425 |   105 | 24.7% |
 
-Overall the rules are wrong on 6.1% of `NAME` and 13.0% of `NOT_NAME` in
+Overall the rules are wrong on 5.6% of `NAME` and 12.8% of `NOT_NAME` in
 the core. The core is balanced by rule, so these are not corpus-wide
 rates. The lone-genus prior remains the weak rule, as in the audit.
 
@@ -831,8 +833,8 @@ The label history is append-only JSON Lines, one record per label:
 snippet ID, label, correction, labeler (model and guide version, or
 `person`), date, reason (the reviewer's note), and for the person the
 review mode (`confirm`, `full`, `blind`). Each snippet has two model
-records and one person record; a later record for a snippet supersedes
-an earlier one by the same labeler. Gold-dev labels are in
+records and one or more person records; a later record for a snippet
+supersedes an earlier one by the same labeler. Gold-dev labels are in
 `gold/labels.jsonl` next to the corpus, gold-test labels in the sealed
 store.
 
