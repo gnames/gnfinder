@@ -769,14 +769,72 @@ without rule labels:
 | NAME_OCR |     10 |      8 |
 
 They agree on 2,301 (95.9%); 13 are opposite labels, the rest involve
-`UNSURE`. Outside the blind set, 163 snippets need full review and 1,987
-a quick confirmation. Most `UNSURE` are pre-Linnaean polynomials, nursery
-catalog names and an epithet followed by an ordinary word.
+`UNSURE`. Most `UNSURE` are pre-Linnaean polynomials, nursery catalog
+names and an epithet followed by an ordinary word.
+
+Every name either model labeled `NAME` or `NAME_OCR` went to GN
+verifier, with the genus in sentence case and epithets in lower case.
+Agreed names that did not verify exactly (10 fuzzy, 5 genus only) moved
+to full review. Outside the blind set, 178 snippets had full review and
+1,972 a quick confirmation.
+
+One person reviewed all 2,400 snippets (2026-11-17 to 2026-12-07):
+
+| Split     | NAME | NAME_OCR | NOT_NAME | UNRESOLVABLE |
+|-----------|-----:|---------:|---------:|-------------:|
+| gold-dev  |  808 |       42 |      743 |            7 |
+| gold-test |  406 |       21 |      365 |            8 |
+
+The person labeled pre-Linnaean names and polynomials `NAME` when used
+as a name of a taxon: many point to the same species as later Linnaean
+names, and finding them matters for research on old literature. This is
+where the models said `UNSURE` most often; the next labeling guide
+should say `NAME`.
+
+Three snippets were saved with a note but no label, and one `NAME_OCR`
+without a correction; their labels come from the notes.
+
+- **Quick confirmation.** The person changed 54 of 1,972 agreed labels:
+  42 `NAME` to `NAME_OCR` (the name is right, the text has OCR damage
+  nearby), 12 between `NAME`, `NOT_NAME` and `UNRESOLVABLE` (0.6%). Of
+  the 15 agreed names sent to full review by GN verifier, 13 stayed
+  `NAME`.
+- **Full review.** On 170 resolved snippets, Claude matched the person on
+  30 and was `UNSURE` on 133; Sonnet matched on 74 and was `UNSURE` on
+  78.
+- **Blind check.** On 236 blind snippets where both models gave the same
+  sure label, the person disagreed on 10 (4.2%), against 0.6% when the
+  labels were shown (one-sided Fisher p = 3e-5). Either the shown labels
+  anchored the review, or blind labeling makes more slips; several blind
+  disagreements look like slips (a person as `NAME`, an epithet in a list
+  as `NOT_NAME`). The agreed-and-confirmed labels may hold a few percent
+  of errors.
+
+Rule labels against the person (`NAME_OCR` counts as `NAME`, 15
+`UNRESOLVABLE` left out):
+
+| Rule label             | Snippets | Wrong | Error |
+|------------------------|---------:|------:|------:|
+| NAME, verified         |      405 |     9 |  2.2% |
+| NAME, cap_epithet      |      393 |    15 |  3.8% |
+| NAME, genus_prior      |      397 |    49 | 12.3% |
+| NOT_NAME, author_slot  |      136 |     3 |  2.2% |
+| NOT_NAME, word_prior   |      203 |     8 |  3.9% |
+| NOT_NAME, freq_epithet |      426 |    38 |  8.9% |
+| NOT_NAME, genus_prior  |      425 |   106 | 24.9% |
+
+Overall the rules are wrong on 6.1% of `NAME` and 13.0% of `NOT_NAME` in
+the core. The core is balanced by rule, so these are not corpus-wide
+rates. The lone-genus prior remains the weak rule, as in the audit.
 
 The label history is append-only JSON Lines, one record per label:
 snippet ID, label, correction, labeler (model and guide version, or
-person), date, reason. Gold-dev labels are in `gold/labels.jsonl` next to
-the corpus, gold-test labels in the sealed store.
+`person`), date, reason (the reviewer's note), and for the person the
+review mode (`confirm`, `full`, `blind`). Each snippet has two model
+records and one person record; a later record for a snippet supersedes
+an earlier one by the same labeler. Gold-dev labels are in
+`gold/labels.jsonl` next to the corpus, gold-test labels in the sealed
+store.
 
 ## Classifier-agnostic data
 
@@ -1159,9 +1217,9 @@ and `Serus` in a table, labeled an author slot.
    disagreements and 126 agreements (see "Rule audit, phase 1"). The fix
    for missed capitalized epithets is not decided.
 10. Build the balanced core of the gold set (see "Gold labeling
-    protocol"). In progress: `fpcorpus gold` drew 2,400 snippets (see
-    "Gold core, phase 1"); Claude and Sonnet pre-labeled them blind; the
-    human review is under way.
+    protocol"). Done: `fpcorpus gold` drew 2,400 snippets (see "Gold
+    core, phase 1"); Claude and Sonnet pre-labeled them blind; a person
+    reviewed all of them.
 11. Run the current gnfinder on gold-dev and once on gold-test to get a
     baseline.
 12. Create the GitHub repository and the private gold-test store; write
