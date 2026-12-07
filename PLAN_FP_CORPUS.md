@@ -838,6 +838,73 @@ supersedes an earlier one by the same labeler. Gold-dev labels are in
 `gold/labels.jsonl` next to the corpus, gold-test labels in the sealed
 store.
 
+## gnfinder baseline, phase 1
+
+`fpcorpus baseline` runs gnfinder v1.5.0 (`7f8baa6`, linked as a Go
+library) with CLI defaults (English, Bayes on, ambiguous uninomials
+dropped) on the gold core, then scores the result against the person
+labels. A candidate counts as found when a name gnfinder reports overlaps
+it. `NAME_OCR` counts as `NAME`; 14 `UNRESOLVABLE` snippets are not
+scored. Each snippet is run on its whole BHL page and on its stored
+window; the page run is the baseline. Every page was still there and
+aligned.
+
+Production keeps only names that GN verifier matches. `fpcorpus baseline
+-verify` sends the reported names to GN verifier the way gnfinder does
+(`pkg/ent/verifier`) and filters the saved page run, without running
+gnfinder again. A name is kept on a full match (`Exact` or `Fuzzy`, also
+within a species group); a partial match (genus only) is not enough.
+
+gold-test was run once (2026-12-07), after the scoring was fixed on
+gold-dev, and filtered by verification the same day; its reports and
+predictions are in the sealed store, the gold-dev ones in
+`fpcorpus-out/baseline/`.
+
+| Split     | Verif. | TP  | FP  | FN  | TN  | Prec. | Recall | NOT_NAME found |
+|-----------|--------|----:|----:|----:|----:|------:|-------:|---------------:|
+| gold-dev  | yes    | 358 |  20 | 493 | 722 | 94.7% |  42.1% |           2.7% |
+| gold-test | yes    | 172 |  13 | 258 | 350 | 93.0% |  40.0% |           3.6% |
+| gold-dev  | no     | 368 | 174 | 483 | 568 | 67.9% |  43.2% |          23.5% |
+| gold-test | no     | 178 |  77 | 252 | 286 | 69.8% |  41.4% |          21.2% |
+
+By candidate kind, gold-dev and gold-test together, verified (not
+verified in parentheses):
+
+| Kind        | Precision     | Recall        | NOT_NAME found |
+|-------------|---------------|---------------|----------------|
+| binomial    | 97.8% (64.5%) | 91.9% (95.6%) | 2.3% (56.9%)   |
+| cap_epithet | 95.2% (95.2%) | 5.3% (5.3%)   | 6.7% (6.7%)    |
+| lone        | 83.1% (83.1%) | 24.0% (24.0%) | 3.3% (3.3%)    |
+
+- **Binomials (group A).** Without verification gnfinder reports 57% of
+  `NOT_NAME` pairs, nearly all Latin descriptive phrases (`Folia
+  glabra`). Verification removes 218 of 227 of them, at a cost of 16 true
+  names: mostly OCR-split names (`Mac rina`, `Clave lina`) and old names
+  missing from the databases (`Gambetta calidris`), which match only at
+  the genus. The 9 left are verified names the person labeled `NOT_NAME` in
+  context (`Calamus aromaticus`, `Syringa alba`, `Rana marina`).
+- **Lone genera (group C).** Verification changes nothing: every genus
+  gnfinder keeps exists. gnfinder drops ambiguous uninomials unless the
+  page gives a reason to keep them, so false positives stay low (3%) and
+  recall is 24%. The 23 false positives are words, persons and places
+  that are also genera (`Magnus`, `Takara`, `Salva`, `Agricola`, `Mater`,
+  `Carolina`). Page context helps a little: the page run finds 44 more
+  candidates than the window run (38 of them names) and none fewer.
+- **Capitalized epithets** are almost never found (5%): gnfinder does not
+  join a capitalized epithet to its genus (`PLAN_CASE.md`).
+- **Group D** (author slots, ambiguous uninomials): 12 false positives
+  among 328 `NOT_NAME` before verification; none of the 11 true names
+  found.
+
+So with verification the remaining false positives are lone words, and
+the loss is recall: lone genera (24%) and capitalized epithets (5%). The
+context model of `PLAN.md` has to raise recall there without bringing
+back the false positives verification already removes. The core is
+balanced by rule, so these are not BHL-wide rates; the natural sample of
+phase 2 gives those. gnfinder logged "infinite prior odds" Bayes errors
+on 166 (gold-dev) and 114 (gold-test) tokens; the affected tokens get no
+Bayes odds. Worth a look in gnfinder.
+
 ## Classifier-agnostic data
 
 The corpus, the evaluation sets and the labeling rules do not assume a
@@ -1223,7 +1290,8 @@ and `Serus` in a table, labeled an author slot.
     core, phase 1"); Claude and Sonnet pre-labeled them blind; a person
     reviewed all of them.
 11. Run the current gnfinder on gold-dev and once on gold-test to get a
-    baseline.
+    baseline. Done: `fpcorpus baseline` (see "gnfinder baseline, phase
+    1").
 12. Create the GitHub repository and the private gold-test store; write
     the first manifest. Publish the phase 1 `train`, `dev` and `gold-dev`
     splits on Hugging Face if licenses allow.
