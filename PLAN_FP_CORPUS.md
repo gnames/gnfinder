@@ -905,6 +905,24 @@ phase 2 gives those. gnfinder logged "infinite prior odds" Bayes errors
 on 166 (gold-dev) and 114 (gold-test) tokens; the affected tokens get no
 Bayes odds. Worth a look in gnfinder.
 
+### After the recall rules
+
+The same command with gnfinder `726b625`: capitalized epithets
+(`PLAN_CASE.md`), the abbreviation rule and the stricter binomial rule
+(`PLAN.md`). The rules were tuned on gold-dev and train books; gold-test was
+run once (2026-12-07), after they were fixed. Whole page:
+
+| Split     | Verif. | TP  | FP  | FN  | TN  | Prec. | Recall | NOT_NAME found |
+|-----------|--------|----:|----:|----:|----:|------:|-------:|---------------:|
+| gold-dev  | yes    | 604 |  21 | 247 | 721 | 96.6% |  71.0% |           2.8% |
+| gold-test | yes    | 303 |  14 | 127 | 349 | 95.6% |  70.5% |           3.9% |
+| gold-dev  | no     | 619 | 180 | 232 | 562 | 77.5% |  72.7% |          24.3% |
+| gold-test | no     | 310 |  78 | 120 | 285 | 79.9% |  72.1% |          21.5% |
+
+On gold-test, verified, 131 names are newly found and none are lost. Recall
+of capitalized epithets grows from 4.8% to 92.9%, of lone genera from 21.7%
+to 34.2%. Lone genera are 106 of the 127 names still missed.
+
 ## Classifier-agnostic data
 
 The corpus, the evaluation sets and the labeling rules do not assume a
